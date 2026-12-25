@@ -18,3 +18,4 @@ uint32_t kof_audio_decode_ticks;
 void kof_audio_latch(uint8_t byte) { (void)byte; }
 void kof_audio_frame(void) {}
 kof_audio_stats_t kof_audio_stats(void) { return (kof_audio_stats_t){0}; }
+bool kof_audio_init(void) { return true; }

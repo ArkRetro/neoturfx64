@@ -76,7 +76,7 @@ uint16_t neo_code_word(uint32_t a) {   /* the interpreter's fetch */
  * 68000 cycles from power-on, moves only at a VBlank (to its frame) and at a pass of a wait for a TP edge that goes on
  * (p1_tp_pass: to the next VBlank, if the mask lets IRQ1 in and it comes first; else to TP's next change). P1 (p1_clock
  * 0): TP and DATA OUT 0, as the measured windows had them */
-int p1_clock; uint64_t p1_now, p1_vb_next = P1_FRAME_CYCLES;
+int p1_clock, p1_timer; uint64_t p1_now, p1_vb_next = P1_FRAME_CYCLES;
 static uint16_t p1_tp(void) { return p1_clock ? (uint16_t)(upd4990a_bits(p1_now) & 0xc0) : 0; }
 int p1_tp_pass(void) {
     uint64_t u = upd4990a_bits_until();
@@ -149,6 +149,8 @@ static int64_t irq2_end(uint32_t pc, int64_t t) {   /* the end of the instructio
     if (pc != 0xd5a2) return t + 4;
     if (irq2_k < 0) { irq2_k = 1; return t + 4; }
     int64_t e = irq2_ret;
+    /* (the wait's whole rounds, 20 + 16 + 10 cycles, whose last end is still before t + 4: at once) */
+    if (e - 4 + 46 < t) e += 46 * ((uint32_t)(t - e + 3) / 46);
     do { e += len[irq2_k]; irq2_k = (irq2_k + 1) % 3; } while (e - 4 < t);
     return e;
 }
@@ -173,6 +175,11 @@ uint32_t p1_irq2_late(uint32_t pc) {   /* the next firing before the next DPV, i
         return frame(pc, 2);
     }
     return 0;
+}
+/* (a measurement state, taken at a VBlank's hook: its timer; from then on IRQ2 comes as from power-on: p1_timer) */
+void p1_irq2_get(uint32_t *count, int32_t *next) { *count = d_counter; *next = irq2_at == IRQ2_OFF ? -1 : (int32_t)irq2_at; }
+void p1_irq2_set(uint32_t count, int32_t next, uint64_t now) {
+    d_counter = count; irq2_at = next < 0 ? IRQ2_OFF : next; irq2_k = -1; p1_now = now; p1_vb_next = (now / P1_FRAME_CYCLES + 1) * P1_FRAME_CYCLES; p1_timer = 1;
 }
 /* (at a VBlank: the frame's own cycles, then the DPV's reload, before the IRQ1 handler's writes) */
 static void irq2_dpv(void) {
@@ -607,7 +614,7 @@ uint32_t p1_vblank(uint32_t pc) {
     return v;
 }
 uint32_t p1_irq2(uint32_t pc) {
-    if (p1_clock || !(NEO.irq2ctrl & 0x10)) return 0;   /* (P2: p1_irq2_late) */
+    if (p1_clock || p1_timer || !(NEO.irq2ctrl & 0x10)) return 0;   /* (P2: p1_irq2_late) */
     return frame(pc, 2);
 }
 #ifndef P1_NHW
@@ -625,6 +632,9 @@ int p1_state_load(const char *path, p1_state_t *st) {
     v_off = st->vram_off; v_mod = st->vram_mod;
     NEO.aa_speed = st->aa_speed; NEO.aa_disabled = st->aa_disabled; NEO.aa_counter = st->aa_counter; NEO.aa_frame = st->aa_frame;
     NEO.latch = st->latch; NEO.irq2ctrl = st->irq2ctrl; NEO.bank_base = st->bank_base; p1_reply = st->reply;
+#if defined GAME_TURFMAST
+    p1_irq2_set(st->irq2_count, st->irq2_next, st->cyc);
+#endif
     return 1;
 }
 /* the machine at an IRQ1 handler's entry (p1_vblank_hook), as src/native/p1state.c writes the exact run's */
@@ -638,6 +648,9 @@ void p1_state_save(const char *path, uint64_t cyc) {
     st.vram_off = v_off; st.vram_mod = v_mod;
     st.aa_speed = NEO.aa_speed; st.aa_disabled = NEO.aa_disabled; st.aa_counter = NEO.aa_counter; st.aa_frame = NEO.aa_frame;
     st.latch = NEO.latch; st.irq2ctrl = NEO.irq2ctrl; st.bank_base = NEO.bank_base; st.reply = p1_clock ? sndp_reply() : p1_reply;
+#if defined GAME_TURFMAST
+    p1_irq2_get(&st.irq2_count, &st.irq2_next);
+#endif
     FILE *f = fopen(path, "wb");
     if (!f || fwrite(&st, sizeof st, 1, f) != 1) { perror(path); exit(2); }
     fclose(f);

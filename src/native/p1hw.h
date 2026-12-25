@@ -13,7 +13,13 @@ typedef struct {
     uint16_t vram_off, vram_mod;
     uint8_t aa_speed, aa_disabled, aa_counter, aa_frame, latch, irq2ctrl, reply, pad;
     uint32_t bank_base;
+#if defined GAME_TURFMAST
+    uint32_t irq2_count; int32_t irq2_next;   /* IRQ2's timer (p1hw.c d_counter, irq2_at; -1: off) */
+#endif
 } p1_state_t;
+#if defined GAME_TURFMAST
+void p1_irq2_get(uint32_t *count, int32_t *next); void p1_irq2_set(uint32_t count, int32_t next, uint64_t now);
+#endif
 /* the game's count of logic steps, for the logs and the comparisons: pulstar's 0x101008 (a word); turfmast's 0x107002
  * (a byte, 0xD5EC: the step's start) */
 #if defined GAME_TURFMAST

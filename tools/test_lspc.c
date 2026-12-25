@@ -74,7 +74,44 @@ static int same_rects(const lspc_rect_t *a,const lspc_rect_t *b,int n) {
             ||a->pal!=b->pal||a->fix!=b->fix||a->code!=b->code) return 0;
     return 1;
 }
+/* test_lspc ROOT N: N made-up logs of raster writes (SCB4 and SCB3 of a few chain heads, as turfmast's IRQ2 writes
+ * them, at random lines and with random words) on each frame's VRAM: the line path's rectangles against the sprite
+ * path's, with runs and with jobs */
+static uint32_t rnd_s=1;
+static uint32_t rnd(uint32_t n) {rnd_s^=rnd_s<<13;rnd_s^=rnd_s>>17;rnd_s^=rnd_s<<5;return rnd_s%n;}
+extern uint32_t lspc_rst_stat[2];
+static int raster_fuzz(const char *name,const uint16_t *vram,const lspc_state_t *st,int count,const uint8_t *zoomy,const uint8_t *blank) {
+    static uint16_t v[3][KOF_FRAME_VRAM_WORDS];static lspc_write_t w[1024];int bad=0;
+    for (int k=0;k<count;k++) {
+        memcpy(v[0],vram,sizeof v[0]);
+        int heads[3],nh=1+(int)rnd(3),nw=0;
+        for (int i=0;i<nh;i++) {int n=1+(int)rnd(379);if (rnd(3)) while (n>1 && (v[0][0x8200+n]&0x40)) n--;heads[i]=n;}
+        if (!rnd(3)) v[0][0x8200+heads[0]]=(uint16_t)(v[0][0x8200+heads[0]]&0x40);   /* (without rows at the start) */
+        memcpy(v[1],v[0],sizeof v[0]);memcpy(v[2],v[0],sizeof v[0]);
+        int step=1+(int)rnd(4),l=16+(int)rnd(100),x=(int)rnd(0x200)<<7,dx=(int)rnd(400)-200;
+        for (;l<240 && nw<1000;l+=step) {
+            for (int i=0;i<nh;i++) {
+                unsigned a=0x8400u+(unsigned)heads[i];uint16_t d=(uint16_t)(x+=dx);
+                if (!rnd(40)) {a-=0x200;d=(uint16_t)((rnd(0x200)<<7)|(v[1][a]&0x40)|rnd(rnd(4)?12:0x21));}
+                w[nw++]=(lspc_write_t){(int16_t)l,LSPC_W_VRAM,(uint16_t)a,d,v[1][a]};v[1][a]=d;
+            }
+            if (!rnd(30)) l+=(int)rnd(60);
+        }
+        memcpy(v[1],v[0],sizeof v[0]);
+        lspc_state_t s0=*st,s1=*st,s2=*st;s0.vram=v[0];s1.vram=v[1];s2.vram=v[2];
+        nref_fill[0]=nref_fill[1]=0;
+        int a=lspc_build_path(&s1,w,nw,zoomy,ntiles-1,blank,ref_sink,NULL,ref,-1);
+        int b=lspc_build_path(&s0,w,nw,zoomy,ntiles-1,blank,ref_sink,NULL,NULL,0);
+        int c=lspc_build(&s2,w,nw,zoomy,ntiles-1,blank,rects,200000);
+        if (a<0 || b<0 || c<0 || nref_fill[0]!=nref_fill[1] || c!=nref_fill[0] || !same_rects(ref[0],ref[1],c) || !same_rects(rects,ref[0],c)
+            || memcmp(v[0],v[1],sizeof v[0]) || memcmp(v[0],v[2],sizeof v[0])) {
+            if (!bad++) fprintf(stderr,"%s: raster log %d (heads %d %d %d of %d, %d writes): line path %d, runs %d, jobs %d\n",name,k,heads[0],heads[1],heads[2],nh,nw,nref_fill[0],nref_fill[1],c);
+        }
+    }
+    return bad;
+}
 int main(int argc,char **argv) {
+    const int fuzz=argc>2?atoi(argv[2]):0;
     const char *root=argc>1?argv[1]:".";char p[512];size_t n;
     snprintf(p,sizeof p,"%s/romfs/sprites.pak",root);pak=load(p,&n);
     if (be32(pak)!=KOF_SPR_MAGIC) return 1;
@@ -104,6 +141,7 @@ int main(int argc,char **argv) {
         static lspc_write_t w[1<<17];
         if (nw>(1<<17)) return 1;
         for (int i=0;i<nw;i++,q+=8) w[i]=(lspc_write_t){(int16_t)(q[0]<<8|q[1]),q[2],(uint16_t)(q[4]<<8|q[5]),(uint16_t)(q[6]<<8|q[7]),0};
+        if (fuzz) fails+=raster_fuzz(name,vram,&st,fuzz,zoomy,blank[st.fix_source?0:1])!=0;
         /* the line-by-line path (MAME's order), the span path with its runs all worked out on the CPU and the span
          * path with jobs (lspc_build: the jobs worked out into runs as the RSP does it) must give the same rectangles */
         static uint16_t vram0[KOF_FRAME_VRAM_WORDS],vram1[KOF_FRAME_VRAM_WORDS];nref_fill[0]=nref_fill[1]=0;
@@ -156,6 +194,7 @@ int main(int argc,char **argv) {
         fails+=bad!=0;frames++;
         free(fr);free(exp);
     }
+    printf("raster pictures: %u taken in one pass, %u by the general path\n",lspc_rst_stat[0],lspc_rst_stat[1]);
     printf("%d of %d frames equal to MAME\n",frames-fails,frames);
     return fails!=0;
 }

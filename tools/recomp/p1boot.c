@@ -9,7 +9,8 @@
  * P1_SAVE=N:FILE:TABLE: a window for the measurement cartridge from the power-on run: the machine at VBlank N into FILE
  * and each read of the controls from it on into TABLE (p1host P1_INTAB's records): P1_STATE and P1_IN of a later run
  * P1_LSPC=ZOOMY (000-lo, zoomy.bin): each VBlank's picture through src/lspc.c's one-pass sprite path, its general one
- * (the same runs and jobs in the same order) and line by line (MAME's order; the same rectangles); a difference stops
+ * (the same runs and jobs in the same order) and line by line (MAME's order; the same rectangles), those with IRQ2 writes
+ * in their lines (turfmast) with them as the log; a difference stops
  * env P1_DSW (hex, MAME's DSW), P1_TRACE=1: a line per VBlank (step, PC of the wait, 0x101008) */
 #include <stdio.h>
 #include <stdlib.h>
@@ -93,16 +94,27 @@ static void video(uint32_t j) {
 /* P1_IRQ2W=FILE: "VBlank line address data cycle-in-line" of each VRAM write of IRQ2 (turfmast), before that VBlank */
 #ifdef GAME_TURFMAST
 static FILE *irqf; static uint32_t irqj;
-static void irq2_w(int64_t t, uint32_t a, uint16_t d) { fprintf(irqf, "%u %d %x %x %d\n", irqj + 1, (int)(t / 768) - 24, a, d, (int)(t % 768)); }
+/* (and, for P1_LSPC, the picture's log as nhw.c's nhw_live_vram makes it: the writes of its lines that change their word) */
+static lspc_write_t irqw[4096]; static int nirqw;
+static void irq2_w(int64_t t, uint32_t a, uint16_t d) {
+    int l = (int)(t / 768) - 24;
+    if (irqf) fprintf(irqf, "%u %d %x %x %d\n", irqj + 1, l, a, d, (int)(t % 768));
+    if (l >= LSPC_FIRST_LINE && a < 0x8800 && NEO.vram[a] != d) {
+        if (nirqw == 4096) { fprintf(stderr, "p1boot: more than 4096 writes in a picture\n"); exit(1); }
+        irqw[nirqw++] = (lspc_write_t){(int16_t)l, LSPC_W_VRAM, (uint16_t)a, d, NEO.vram[a]};
+    }
+}
 extern void (*p1_irq2_whook)(int64_t, uint32_t, uint16_t);
 static void irq2_log(uint32_t j) {
-    irqj = j; if (!irqf && getenv("P1_IRQ2W")) { irqf = fopen(getenv("P1_IRQ2W"), "w"); p1_irq2_whook = irq2_w; }
+    irqj = j; if (!irqf && getenv("P1_IRQ2W")) { irqf = fopen(getenv("P1_IRQ2W"), "w"); }
+    p1_irq2_whook = irq2_w; nirqw = 0;
 }
 #else
 static void irq2_log(uint32_t j) { (void)j; }
+static lspc_write_t irqw[1]; static const int nirqw = 0;
 #endif
 static uint8_t *zoomy; static uint32_t lsh, lsn, lspics, lsruns, lsrects; static bool ls_line;
-extern int lspc_no_direct;
+extern int lspc_no_direct; extern uint32_t lspc_rst_stat[2];
 static void lsb(const void *p, size_t n) { const uint8_t *b = p; for (size_t i = 0; i < n; i++) lsh = (lsh ^ b[i]) * 16777619u; }
 static bool ls_run(void *ctx, const lspc_run_t *u, int n) {
     (void)ctx;
@@ -124,7 +136,26 @@ static bool ls_rect(void *ctx, const lspc_run_t *u, int n) {
         for (int i = 0; i < np; i++) { if (ls_rn == 200000) return false; o[ls_rn++] = lspc_piece_rect(u, p + i); } }
     return true;
 }
+static uint32_t lsraster;
+static void ls_undo(void) { for (int i = nirqw - 1; i >= 0; i--) NEO.vram[irqw[i].addr] = irqw[i].old; }
+/* a picture with IRQ2's writes in its lines: the sprite path as runs and with jobs, and line by line: the same rectangles
+ * and the VRAM as the step left it */
+static void lspc_raster(uint32_t j) {
+    lspc_state_t st = {0}; st.vram = NEO.vram; st.aa_counter = NEO.aa_counter; st.aa_disabled = NEO.aa_disabled;
+    static uint16_t end[0x8800]; memcpy(end, NEO.vram, sizeof end);
+    static lspc_rect_t *rc[3]; int rn[3];
+    if (!rc[0]) for (int k = 0; k < 3; k++) rc[k] = calloc(200000, sizeof(lspc_rect_t));
+    for (int k = 0; k < 3; k++) {
+        ls_undo(); lspc_state_t s = st; lspc_pre_reset(); ls_rn = 0;
+        if (k == 0) rn[0] = lspc_build(&s, irqw, nirqw, zoomy, 0xfffff, NULL, rc[0], 200000);
+        else { lspc_build_path(&s, irqw, nirqw, zoomy, 0xfffff, NULL, ls_rect, NULL, rc[k], k == 1 ? -1 : 0); rn[k] = ls_rn; }
+        if (memcmp(end, NEO.vram, sizeof end)) { fprintf(stderr, "p1boot: picture %u: the VRAM after the build %d is not the step's\n", j, k); exit(1); }
+        if (k && (rn[k] != rn[0] || memcmp(rc[k], rc[0], (size_t)rn[0] * sizeof(lspc_rect_t)))) { fprintf(stderr, "p1boot: picture %u (%d raster writes): rectangles %d with jobs, %d by the way %d, or they differ\n", j, nirqw, rn[0], rn[k], k); exit(1); }
+    }
+    lspics++; lsraster++; lsrects += (uint32_t)rn[0];
+}
 static void lspc_steps(uint32_t j) {
+    if (nirqw) { lspc_raster(j); return; }
     lspc_state_t st = {0}; st.vram = NEO.vram; st.aa_counter = NEO.aa_counter; st.aa_disabled = NEO.aa_disabled;
     uint32_t h[2], n[2];
     for (int k = 0; k < 2; k++) {
@@ -141,7 +172,7 @@ static void lspc_steps(uint32_t j) {
     if (rn[0] != rn[1] || memcmp(ls_rc[0], ls_rc[1], (size_t)rn[0] * sizeof(lspc_rect_t))) { fprintf(stderr, "p1boot: picture %u: rectangles %d, line by line %d, or they differ\n", j, rn[0], rn[1]); exit(1); }
     lspics++; lsruns += n[0]; lsrects += (uint32_t)rn[0];
 }
-static void ls_end(void) { fprintf(stderr, "p1boot: %u pictures equal by the three ways: %u runs and jobs, %u rectangles\n", lspics, lsruns, lsrects); }
+static void ls_end(void) { fprintf(stderr, "p1boot: %u pictures equal by the three ways (%u with raster writes: %u in one pass, %u by the general path): %u runs and jobs, %u rectangles\n", lspics, lsraster, lspc_rst_stat[0], lspc_rst_stat[1], lsruns, lsrects); }
 #ifdef NAT_OVL_HOST   /* tools/p1_ovlseq.sh: P1_OVLSEQ, the overlay groups in the order the code needs them, 0xffff at each VBlank (native_rt.h) */
 extern FILE *nat_ovl_seqf; void nat_ovl_seq_irq(void);
 /* P1_USE: per VBlank the phase (0x101ADC, big-endian word) as "S phase", and each 4 KB page of the P ROM at its first read since
@@ -203,11 +234,12 @@ static void on_vblank(uint32_t j) {
     static int uonce; if (!uonce++ && getenv("P1_USE")) { usef = fopen(getenv("P1_USE"), "w"); if (!usef) { perror("P1_USE"); exit(2); } }
     if (usef) use_step();
 #endif
-    video(j); irq2_log(j);
+    video(j);
     /* P1_SNDLOG=FILE: "VBlank command" (hexadecimal) of each sound command, as the cartridge's "KOF SNDCMD" */
     static FILE *sl; static uint32_t sn; if (!sl && getenv("P1_SNDLOG")) { sl = fopen(getenv("P1_SNDLOG"), "w"); if (!sl) { perror("P1_SNDLOG"); exit(2); } }
     if (sl) for (; sn < p1_nsnd && sn < P1_SND_MAX; sn++) fprintf(sl, "%u %02x\n", j, p1_snd[sn].cmd);
     if (zoomy) lspc_steps(j);
+    irq2_log(j);
     if (p1_unmapped) { fprintf(stderr, "p1boot: access not modelled %07X at VBlank %u\n", p1_unmapped, j); exit(1); }
     /* P1_PAUSE=1: the port's pause (p1hw.c p1_pause_begin, as p1_n64.c play_vblank): the inputs' VBlanks are the
      * console's, so those of a pause go by without a step, and the later events come that many steps later */
