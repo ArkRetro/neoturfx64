@@ -797,10 +797,12 @@ CYCPROF = os.environ.get('NATIVE_CYCPROF') == '1'
 # Functions that count their cycles also without time (NATIVE_NOTIME): those that run in the steps of more than one VBlank
 # (tools/turf_long.sh finds them and writes tools/<game>_long.txt). g_cyc (a machine register: s5, the count's of the build
 # with time) is what is left to the next VBlank; at the check points of the build with time (NATIVE_MAXSPAN cycles apart
-# at most) a function with none left takes the IRQ1 there (native_rt.h nat_p1_long). Every other function: no added code
+# at most) a function with none left takes the IRQ1 there (native_rt.h nat_p1_long). Every other function: no added code.
+# A line `all': every function
 def long_fns():
     f = Path(__file__).resolve().parent / f'{GAME}_long.txt'
-    return {int(l.split()[0], 16) for l in open(f) if l.strip() and l[0] != '#'} if f.exists() else set()
+    l = [x.split()[0] for x in open(f) if x.strip() and x[0] != '#'] if f.exists() else []
+    return range(1 << 32) if 'all' in l else {int(x, 16) for x in l}
 LONG = None
 # ... of them, those whose bus accesses carry the count at their instruction's start (il_, R.ileft): turfmast 0x803F6, the
 # game's sound commands and replies (src/native/p1hw.c snd_now)
