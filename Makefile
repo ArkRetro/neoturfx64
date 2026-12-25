@@ -932,7 +932,7 @@ P1_LAY_IN ?= $(BUILD_DIR)/native/$(GAME)_p1_layout.ld
 P1_LAY_MD5 ?= $(if $(P1_ALL),,6236496cdc54c239aa819bffced12643)
 P1_LAYOUT_LD := $(BUILD_DIR)/p1/p1_layout.ld
 P1_SND_OBJS := $(if $(P1_PLAY)$(P1_SND),$(if $(KOF_NO_SOUND),$(if $(TF_SOUND),$(BUILD_DIR)/src/audio/turf_sound.o $(BUILD_DIR)/p1/mixer_split.o),$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o))
-$(BUILD_DIR)/src/audio/turf_sound.o: CFLAGS += $(if $(TF_SNDLOG),-DTF_SNDLOG) $(if $(TF_AIDUMP),-DTF_AIDUMP -DTF_SNDLOG)   # (by hand: rm that .o when it changes)
+$(BUILD_DIR)/src/audio/turf_sound.o: CFLAGS += $(if $(TF_SNDLOG),-DTF_SNDLOG) $(if $(TF_AIDUMP),-DTF_AIDUMP -DTF_SNDLOG) $(if $(TF_LOOPTEST),-DTF_LOOPTEST)   # (by hand: rm that .o when it changes)
 $(BUILD_DIR)/$(GAME)/snd_none_tf.o: src/audio/snd_none.c src/audio/p3_sound.h src/audio/kof_audio.h
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) -DTF_SOUND -c -o $@ $<

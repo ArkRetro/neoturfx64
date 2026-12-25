@@ -18,6 +18,14 @@
  * that nhw never runs its scheduler. NEO is nhw.c's. */
 #ifdef P1_NHW
 #include "native/nhw.h"
+/* the sound fed inside long steps (src/native/p1_n64.c kick_feed): the game kicks the watchdog in its long loops (its
+ * VRAM clear at 0x678, 12 192 kicks, ~100 ms), so the kick is where those steps can feed the AI; a COUNT compare,
+ * the call every 4 ms at most */
+#include "native/feed_poll.h"
+#ifdef N64
+uint32_t p1_kick_next; void (*p1_kick_poll)(void);
+#endif
+#define KICK_POLL() p1_feed_poll()
 #ifdef N64
 #include "kof_crash.h"
 #define P1_FAIL(...) kof_crashf("P1: " __VA_ARGS__)
@@ -438,7 +446,7 @@ uint32_t mr32(uint32_t a) { uint32_t h = mr16(a); return h << 16 | mr16(a + 2); 
  * entry: kof_main.c's picture takes the frame-end mode, NEO.snap_aa_*) and the IRQ2 counter and acknowledge (no
  * scheduler); 1: done */
 static int own_w(uint32_t a, uint16_t d, int hi) {
-    if (a >= 0x300000 && a < 0x320000) { kick_at = p1_now; return 1; }   /* the watchdog */
+    if (a >= 0x300000 && a < 0x320000) { kick_at = p1_now; KICK_POLL(); return 1; }   /* the watchdog */
     if (a >= 0x320000 && a < 0x340000) {
         if (hi) snd_w((uint8_t)(d >> 8));
         return 1;

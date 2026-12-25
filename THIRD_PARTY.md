@@ -18,6 +18,7 @@ Otras fuentes:
 |---|---|---|
 | `deemphasis()` de libopus (`celt/celt_decoder.c`, rama de dos coeficientes en coma fija), traducida a microcódigo del RSP | 2007-2008 CSIRO, 2007-2010 Xiph.Org Foundation, 2008 Gregory Maxwell; escrita por Jean-Marc Valin y Gregory Maxwell. BSD-3-Clause (texto abajo) | `src/audio/rsp/rsp_deemph.S` |
 | partición de muestras de 32 bits con `vmrg` de `rsp_opus_dsp.S` (libdragon, Giovanni Bajo) | libdragon: dominio público (Unlicense) | `src/audio/rsp/rsp_deemph.S` |
+| descodificador VADPCM de libdragon (`tools/audioconv64/vadpcm/decode.c`), compilado sin cambios dentro de una herramienta del anfitrión; no va en el cartucho | 2022 Dietrich Epp (Skelly 64), Mozilla Public License 2.0 | `tools/wav64_dec.c` (lo incluye con `#include`, desde el árbol de libdragon) |
 
 ## Licencia BSD-3-Clause
 

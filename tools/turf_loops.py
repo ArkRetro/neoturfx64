@@ -102,7 +102,12 @@ def song_loop(x, s0, L0):
         Lb += int(np.median(lags)); lags, cs = blocks(Lb)
     c = ncc(e[s:s + Lb], e[s + Lb:s + 2 * Lb])
     period = Lb * h
-    return dict(period=period, period_s=period / RATE, corr=c, start=round(s0 * RATE), start_s=s0,
+    # not before the first sound: a song whose first pass begins with silence (24: 0.772 s, no slot loops back to it,
+    # its second pass sounds from the period on) would repeat that silence at every loop (the console's seam test,
+    # tools/turf_aicheck.py --loops); a start inside the repeated material loops the same
+    nz = np.nonzero(np.abs(x).max(1) > 50)[0]
+    st = max(round(s0 * RATE), int(nz[0]) if len(nz) else 0)
+    return dict(period=period, period_s=period / RATE, corr=c, start=st, start_s=st / RATE,
                 drift_ms=float(max(abs(v) for v in lags)) if lags else None, drift_ms_median=float(np.median(np.abs(lags))) if lags else None,
                 lags=lags, block_corr_min=min(cs) if cs else None, passes=(len(x) - s0 * RATE) / period)
 

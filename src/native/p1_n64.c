@@ -189,6 +189,16 @@ static void play_port(uint32_t pc) {
 #endif
 }
 extern uint32_t p1_irq2_n;
+/* the AI fed inside a long step (scene loads: up to 138 ms here, 253 ms on the arcade), from the game's watchdog
+ * kicks (src/native/p1hw.c KICK_POLL), at most every 4 ms; p3_sound_update mixes only once 8 ms are due */
+extern uint32_t p1_kick_next; extern void (*p1_kick_poll)(void);
+static uint32_t kick_snd;   /* (ticks: the mixing done inside steps, since the last line) */
+static void kick_feed(void) {
+    static bool in;   /* (not from inside itself: a load the mixing would cause) */
+    uint32_t t = TICKS_READ(); p1_kick_next = t + TICKS_FROM_MS(4);
+    if (in) return;
+    in = true; p3_sound_update(); in = false; kick_snd += TICKS_READ() - t;
+}
 uint32_t p1_play_snd, p1_play_wait;   /* (ticks, since power-on: the sound's update and the wait for the VI, kof_main.c frame_cb) */
 static uint32_t vi_end, step_t0, p2_snd_ticks, p2_snd_max, p2_snd_wait, p2_step_ticks, p2_step_max, p2_step_max_at, p2_late, p2_nsteps;
 #ifdef KOF_CRASH_TEST
@@ -298,6 +308,13 @@ static void play_vblank(uint32_t j) {
                    (unsigned long)TICKS_TO_US(p2_snd_wait / p2_nsteps), (unsigned long)p3_sound_stats.played,
                    (unsigned long)p3_sound_stats.dropped, (unsigned long)p3_sound_stats.ignored, (unsigned long)p3_sound_stats.ai_dry,
                    (unsigned long)TICKS_TO_MS(p3_sound_stats.dry_ticks), (unsigned long)TICKS_TO_US(p3_sound_stats.depth_min), (unsigned long)p3_sound_stats.resync, (unsigned long)kof_mixer_badpos, (unsigned long)p1_irq2_n, heap_used(), (unsigned long)(&p1_ovl_n ? p1_ovl_n : 0), (unsigned long)kof_rsp_kicks);
+        {   /* the AI's queue (ms: least, mean, most) and the longest time between two feeds, at which step (src/audio/turf_sound.c) */
+            extern uint32_t tf_gap_max, tf_gap_at, tf_depth_max; extern uint64_t tf_depth_sum; extern uint32_t tf_depth_n;
+            debugf("KOF TF AUDIO depth_ms min %lu mean %lu max %lu | feed_gap_ms max %lu at %lu | in_step_us %lu\n", (unsigned long)TICKS_TO_MS(p3_sound_stats.depth_min),
+                   (unsigned long)(tf_depth_n ? TICKS_TO_MS((uint32_t)(tf_depth_sum / tf_depth_n)) : 0), (unsigned long)TICKS_TO_MS(tf_depth_max),
+                   (unsigned long)TICKS_TO_MS(tf_gap_max), (unsigned long)tf_gap_at, (unsigned long)TICKS_TO_US(kick_snd / (p2_nsteps ? p2_nsteps : 1)));
+            tf_gap_max = tf_depth_max = tf_depth_n = 0; tf_depth_sum = 0; kick_snd = 0;
+        }
         p3_sound_stats.depth_min = ~0u;
         p1_irq2_n = 0;
         p2_nsteps = p2_late = 0; p2_step_ticks = p2_step_max = p2_snd_ticks = p2_snd_max = p2_snd_wait = 0;
@@ -316,7 +333,7 @@ void kof98_native_reset(void) {
 #ifdef GAME_TURFMAST
     extern uint16_t p1_open_bus(uint32_t a); nhw_unmapped = p1_open_bus;
 #endif
-    p1_vblank_hook = play_vblank; p1_port_hook = play_port;
+    p1_vblank_hook = play_vblank; p1_port_hook = play_port; p1_kick_poll = kick_feed;
     vi_end = neo_vi_count(); step_t0 = TICKS_READ();
     debugf("KOF P2 power-on pc=%06lx sp=%08lx\n", (unsigned long)pc, (unsigned long)R.a[7]);
     nat_run(pc);

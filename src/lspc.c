@@ -31,6 +31,7 @@ uint32_t lspc_fix_stat[3];
 bool lspc_check_wsplit;uint32_t lspc_wsplit_checked;   /* kof_main.c's check build: build_sprites checks lspc_state_t.wsplit's lists */   /* fix layer: pictures without effective map writes, pictures with them, rows from the cache */
 #ifdef N64
 #include <libdragon.h>
+#include "native/feed_poll.h"
 uint32_t lspc_prof[8];
 static LSPC_DATA_AT(05) uint32_t _pt;
 #define PT(i) do{uint32_t _t=TICKS_READ();lspc_prof[i]+=_t-_pt;_pt=_t;}while(0)
@@ -1425,6 +1426,7 @@ LSPC_HOT static int direct_sprites(lspc_state_t *st,const uint8_t *zoomy,uint32_
                 it.x=(int16_t)x;it.y=(int16_t)y;it.n=(uint16_t)n;it.zx=(uint8_t)zoom_x;it.zoom_y=(uint8_t)zoom_y;it.rows=(uint8_t)rows;
                 if (!(asjob?item_job(st,&it,s,t,zoomy,code_mask):item_lines(st,&it,s,t,zoomy,code_mask))) return -1;
                 made=true;
+                p1_feed_poll();   /* (src/native/feed_poll.h: a frame drawn by the CPU can take 160 ms, the boot's) */
                 s=t;
             }
         }

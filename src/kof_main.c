@@ -233,6 +233,7 @@ static void prof_dump(void) {
 #ifndef KOF_SLOW_US
 #define KOF_SLOW_US 500000u
 #endif
+#include "native/feed_poll.h"
 static void rom_fetch(uint8_t *dst, uint32_t off, uint32_t len) {
     uint32_t t0 = TICKS_READ();
     page_loads++;
@@ -240,6 +241,7 @@ static void rom_fetch(uint8_t *dst, uint32_t off, uint32_t len) {
     if (len != 4096 || (off & 4095) || !blk_read(&prom_blk, off >> 12, dst, page_stg)) fail("p.blk", off);
     memcpy(dst + 4096, next, 8);
     sl_n[SL_PAGE]++; sl_t[SL_PAGE] += TICKS_READ() - t0;
+    p1_feed_poll();   /* (a scene load reads many pages in one step: the sound fed meanwhile, src/native/feed_poll.h) */
 #ifdef KOF_SLOW_DETAIL
     { uint32_t pg = off >> 12; run_pages++;
       if (sl_n[SL_PAGE] <= 64) sl_pages[sl_n[SL_PAGE] - 1] = (uint16_t)pg;

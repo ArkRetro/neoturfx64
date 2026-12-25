@@ -30,8 +30,14 @@ from pathlib import Path
 import numpy as np
 ROOT = Path(__file__).resolve().parent.parent
 RATE = 55556
+# the console's DAC: libdragon's audio_init(32000) sets the AI's divider to round(48 681 818 / 32000) = 1521, so the
+# NTSC console plays 32 006.45 Hz (libdragon's audio_get_frequency says 31 995, and the mixer counts with that:
+# src/audio/turf_sound.c corrects the step). Every item is resampled to that rate (24 kHz ones to 3/4 of it), so its
+# mixer step is exactly 1 (or 3/4) and it plays in real time, as the recording; the loops a hair off it
+DAC_HI = 48681818 / 1521; DAC_LO = DAC_HI * 3 / 4
 AUDIOCONV = '/workspace/toolchains/package/opt/libdragon/bin/audioconv64'
 LOOPCHK = str(ROOT / os.environ.get('P3_LOOPCHK', 'build/audio/p3/p3_loopchk'))
+DEC = str(ROOT / os.environ.get('WAV64_DEC', 'build/audio/p3/wav64_dec'))   # (cc -O2 -I$LIBDRAGON/tools/audioconv64/vadpcm -o build/audio/p3/wav64_dec tools/wav64_dec.c)
 LIBSRC = str(ROOT / os.environ.get('P3_LIBSRC', 'build/audio/p3/libsamplerate_ac64.so'))
 
 
@@ -57,6 +63,16 @@ def resample(pcm, ratio):
 def load(f):
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(f), '-f', 's16le', '-'], capture_output=True, check=True).stdout
     return np.frombuffer(raw, '<i2').reshape(-1, 2)
+
+
+def vadpcm_check(f, src):
+    """(SNR dB, saturated samples) of the wav64 f decoded (tools/wav64_dec.c, build/audio/p3/wav64_dec) against src"""
+    raw = Path(str(f) + '.raw')
+    subprocess.run([DEC, str(f), str(raw)], check=True, stdout=subprocess.DEVNULL)
+    d = np.fromfile(raw, '<i2').reshape(-1, src.shape[1]).astype(np.float64); raw.unlink()
+    x = src[:len(d)].astype(np.float64); d = d[:len(x)]; e = d - x
+    sat = int(np.sum((np.abs(d) >= 32767) & (np.abs(x) < 32000)))
+    return round(float(10 * np.log10(np.sum(x * x) / max(np.sum(e * e), 1.0))), 1), sat
 
 
 def headers(m):
@@ -93,14 +109,15 @@ def main():
             n.update(hdr[k]); n['busy_us'] = round(1e6 * (e.get('length') or r['last'] / RATE))
         if n['kind'] == 'silent': rep[k] = n; continue
         adpcma_only = all(c.startswith('PCMA') for c in e.get('chans', ['FM']))
-        rate = 24000 if adpcma_only else 32000
+        rate = 24000 if adpcma_only else 32000   # (the nominal rate; the samples are at the DAC's, DAC_HI / DAC_LO)
+        fs = DAC_LO if adpcma_only else DAC_HI
         x = load(a.cut / f'{k}.flac'); stereo = not r['lr_equal']
         x = x if stereo else x[:, :1]
         lp = loops.get(k)
         conv = [AUDIOCONV, '-o', str(w64), '--wav-compress', '1'] + ([] if stereo else ['--wav-mono'])
         if lp and not lp.get('ends'):
             s, L = int(lp['start']), int(lp['period'])
-            L2 = int(round(L * rate / RATE / 16)) * 16
+            L2 = int(round(L * fs / RATE / 16)) * 16
             body = x[s:s + L]
             ext = np.concatenate([x[:s], body, body[:L // 4 + 4096]])
             y = resample(ext, L2 / L)
@@ -111,15 +128,22 @@ def main():
             conv += ['--wav-loop', 'true', '--wav-loop-offset', str(s2)]
         else:
             last = r['last'] if not (lp and lp.get('ends')) else int(np.nonzero(np.any(x != 0, axis=1))[0][-1]) + 1
-            out = resample(x[:last], rate / RATE); freq = float(rate)
+            out = resample(x[:last], fs / RATE); freq = fs
         n.update(rate=rate, freq=freq, stereo=stereo)
         wf = wave.open(str(tmp / f'{k}.wav'), 'wb'); wf.setnchannels(out.shape[1]); wf.setsampwidth(2); wf.setframerate(rate)
         wf.writeframes(out.astype('<i2').tobytes()); wf.close()
         subprocess.run(conv + [str(tmp / f'{k}.wav')], check=True, stdout=subprocess.DEVNULL)
+        # the VADPCM encoder can blow up on the SSG's square waves (the decoder saturates, e.g. 0F: SNR -0.6 dB,
+        # 118 samples at full scale; the cartridge outputs exactly that, tools/turf_aicheck.py): every item decoded as
+        # the console does (tools/wav64_dec.c) and, if it saturates or its SNR is under 20 dB, packed raw (16-bit)
+        n['snr_db'], sat = vadpcm_check(w64 / f'{k}.wav64', out)
+        if sat or n['snr_db'] < 20:
+            subprocess.run(conv[:4] + ['0'] + conv[5:] + [str(tmp / f'{k}.wav')], check=True, stdout=subprocess.DEVNULL)
+            n['raw'] = True; n['vadpcm_sat'] = sat
         (tmp / f'{k}.wav').unlink()
         f = w64 / f'{k}.wav64'; b = f.read_bytes()
         n['samples'], loop_len = struct.unpack('>ii', b[12:20])
-        if loop_len and loop_len != n['samples']:
+        if loop_len and loop_len != n['samples'] and not n.get('raw'):   # (the loop state: VADPCM only)
             subprocess.run([LOOPCHK, '--fix', str(f)], check=True, stdout=subprocess.DEVNULL); b = f.read_bytes()
         n['bytes'] = len(b); rep[k] = n
     tmp.rmdir()
