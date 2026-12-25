@@ -761,8 +761,12 @@ $(BUILD_DIR)/$(GAME)/kof_main_ncheck.o: src/kof_main.c src/neo/neo_hw.h src/nati
 # ROM-derived, never in git) and the BIOS's sm1 through MAME's interpreter (it runs only until the driver takes
 # over), the YM2610 model, tools/recomp/hwsnd.c in the scheduler; nhw.c still links snd_proto.c (its fallback).
 # Without it, kof98's production side (no sound for another game).
+# turfmast's playable cartridge (P1_PLAY): the sound by commands, src/audio/turf_sound.c with tools/turf_pack.py's pack
+# in rom:/tf/ (docs/TURF_SONIDO.md); snd_none.c then gives only the kof_audio side (TF_SOUND)
+TF_SOUND := $(if $(filter turfmast,$(GAME)),$(if $(P1_PLAY),1))
+TF_PACK ?= build/audio/turf/pack
 ifneq ($(KOF_NO_SOUND),)
-GAME_SND_OBJS := $(BUILD_DIR)/src/audio/snd_proto.o $(BUILD_DIR)/kof98/hwproto.o $(BUILD_DIR)/src/audio/snd_none.o
+GAME_SND_OBJS := $(BUILD_DIR)/src/audio/snd_proto.o $(BUILD_DIR)/kof98/hwproto.o $(if $(TF_SOUND),$(BUILD_DIR)/$(GAME)/snd_none_tf.o,$(BUILD_DIR)/src/audio/snd_none.o)
 GAME_SND_LDFLAGS :=
 else ifneq ($(KOF_SOUND_EXACT),)
 GAME_SND_OBJS := $(BUILD_DIR)/$(GAME)/snd_cpu.o $(BUILD_DIR)/kof98/ym2610.o $(BUILD_DIR)/kof98/hwsnd.o $(BUILD_DIR)/src/audio/snd_proto.o \
@@ -923,7 +927,11 @@ $(BUILD_DIR)/$(GAME)/kof_main_p1.o: src/kof_main.c src/neo/neo_hw.h src/native/n
 P1_LAY_IN ?= $(BUILD_DIR)/native/$(GAME)_p1_layout.ld
 P1_LAY_MD5 ?= 6236496cdc54c239aa819bffced12643
 P1_LAYOUT_LD := $(BUILD_DIR)/p1/p1_layout.ld
-P1_SND_OBJS := $(if $(P1_PLAY)$(P1_SND),$(if $(KOF_NO_SOUND),,$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o))
+P1_SND_OBJS := $(if $(P1_PLAY)$(P1_SND),$(if $(KOF_NO_SOUND),$(if $(TF_SOUND),$(BUILD_DIR)/src/audio/turf_sound.o $(BUILD_DIR)/p1/mixer_split.o),$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o))
+$(BUILD_DIR)/src/audio/turf_sound.o: CFLAGS += $(if $(TF_SNDLOG),-DTF_SNDLOG)   # (by hand: rm that .o when it changes)
+$(BUILD_DIR)/$(GAME)/snd_none_tf.o: src/audio/snd_none.c src/audio/p3_sound.h src/audio/kof_audio.h
+	@mkdir -p $(dir $@)
+	$(N64_CC) $(N64_CFLAGS) -DTF_SOUND -c -o $@ $<
 P1_LINK_OBJS = $(filter-out $(BUILD_DIR)/cpu/nsched.o $(BUILD_DIR)/cpu/neo_sched.o,$(GAME_COMMON)) $(BUILD_DIR)/p1/nsched.o $(P1_SND_OBJS) $(BUILD_DIR)/$(GAME)/kof_main_p1.o $(BUILD_DIR)/p1/native_n64.o $(BUILD_DIR)/p1/p1hw_n64.o $(BUILD_DIR)/p1/p1_n64.o $(BUILD_DIR)/p1/kof_crash.o $(if $(P1_OVL_SRCS),$(BUILD_DIR)/p1/p1_ovl.o)
 ifeq ($(P1_NOLAY),)
 $(BUILD_DIR)/$(GAME)-p1.elf: LDFLAGS += $(GAME_SND_LDFLAGS) $(P1_CRASH_WRAP) --section-ordering-file=$(P1_LAYOUT_LD) $(if $(KOF_SLOW_US),--wrap=nat_ovl_fetch)
@@ -952,11 +960,12 @@ $(BUILD_DIR)/$(GAME)-p1.elf: $(filter-out $(BUILD_DIR)/cpu/nsched.o $(BUILD_DIR)
 # pack (or tools/p3_rate.py's) in rom:/p3/; no Z80 and no YM2610, so no rom:/vrom.bin
 P3_PACK ?= build/audio/p3/pack
 P1_PACK := $(if $(KOF_NO_SOUND),,$(if $(P1_PLAY)$(P1_SND),1))
-$(P1_ROMFS)/p1in.bin: $(GAME_ROMFS)/romfs.md5 $(P1_STATE) $(P1_IN) $(if $(P1_PACK),$(P3_PACK)/wav64/index.bin)
+$(P1_ROMFS)/p1in.bin: $(GAME_ROMFS)/romfs.md5 $(P1_STATE) $(P1_IN) $(if $(P1_PACK),$(P3_PACK)/wav64/index.bin) $(if $(TF_SOUND),$(TF_PACK)/wav64/index.bin)
 	@mkdir -p $(P1_ROMFS)
 	cp -lf $$(ls -d $(GAME_ROMFS)/* | grep -v /romfs.md5$$ $(if $(P1_PLAY)$(P1_SND),| grep -v /vrom.bin$$)) $(P1_ROMFS)/
 	$(if $(KOF_NO_SOUND),rm -f $(addprefix $(P1_ROMFS)/,vrom.bin m1.bin m1far.bin sm1.bin))
 	$(if $(P1_PACK),rm -f $(P1_ROMFS)/vrom.bin; rm -rf $(P1_ROMFS)/p3; mkdir -p $(P1_ROMFS)/p3; cp -f $(P3_PACK)/wav64/*.wav64 $(P3_PACK)/wav64/index.bin $(P1_ROMFS)/p3/)
+	rm -rf $(P1_ROMFS)/tf$(if $(TF_SOUND),; mkdir -p $(P1_ROMFS)/tf; cp -f $(TF_PACK)/wav64/*.wav64 $(TF_PACK)/wav64/index.bin $(P1_ROMFS)/tf/)
 	$(if $(P1_PLAY),touch $(P1_ROMFS)/p1in.bin,cp -f $(P1_STATE) $(P1_ROMFS)/p1state.bin; cp -f $(P1_IN) $(P1_ROMFS)/p1in.bin)
 $(P1_ROMFS)/novl.bin: $(BUILD_DIR)/$(GAME)-p1.elf $(P1_OVL_OBJS) $(P1_OVL_DIR)/groups.txt tools/link_cpu_overlays.py $(P1_ROMFS)/p1in.bin $(BUILD_DIR)/host/asset_blocks
 	$(P1_OVL_LINK) link $< $(P1_OVL_DIR)/groups.txt $@ $(P1_OVL_OBJS)

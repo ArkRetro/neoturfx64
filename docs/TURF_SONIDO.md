@@ -269,7 +269,8 @@ Si no:
 - los casos 1 y 2 se registran como desviaciones;
 - se mide en las capturas cuánto se nota.
 
-La decisión es del coordinador.
+La decisión del coordinador fue grabar por orden, como en Metal Slug X y Pulstar. En el cartucho no hay Z80, ni
+YM2610, ni síntesis FM. El §6 explica cómo se hizo y el §7 recoge las desviaciones, con cifras.
 
 ## 5. Herramientas
 
@@ -277,3 +278,257 @@ La decisión es del coordinador.
   ticks (F800, F801) y los saltos de las ranuras. `hwz80.c` tiene ahora `hwz80_ram()`.
 - `tools/turf_sound_catalog.py [OUT.tsv]`: el catálogo. Tarda 1,5 min con 3 hilos.
 - `tools/mame/probe_watch.lua`: `KOF_LATCH=1`.
+- `tools/mame/probe_watch.lua`: `KOF_REPLY=1` escribe `reply.log` con las escrituras del latch y las lecturas de
+  la respuesta, en el formato de `debug.log` (ciclo = tiempo × 12 MHz).
+- `tools/mame/render_sound_commands.lua`: nueva variable `KOF_RENDER_PREFIX`, los bytes antes de cada entrada.
+  - Por defecto `03,07`, como en KOF98 y Pulstar.
+  - Turf usa `03`: 200-m1 no tiene byte de arranque, y su 07 es un modo de tempo.
+- `tools/turf_render.py`: graba en MAME 0.264 las 186 órdenes y 0F.
+  - Cada una va precedida del reinicio 03 y de una pausa.
+  - Los bytes van uno por cuadro, como los manda 0x803F6.
+  - Graba a 55 556 Hz con `KOF_YM_LOG=1`.
+  - Tarda 2 min 40 s con 2 trabajos.
+- `tools/turf_cut.py`: un FLAC sin pérdidas por orden.
+  - Cada corte empieza en el byte de valor.
+  - Al terminar borra el WAV en bruto.
+  - Escribe un índice por tanda; `--reindex` lo rehace desde los FLAC.
+- `tools/turf_loops.py`: mide los bucles sobre la grabación y escribe `loops.json` (§6).
+- `tools/turf_pcma_busy.py`: cuánto tiempo suenan a la vez los seis ADPCM-A de cada canción (§7, caso 1).
+- `tools/turf_pack.py`: el paquete del cartucho, `build/audio/turf/pack/wav64` (§6).
+- `tools/turf_marks_check.py`: las respuestas de la tabla de `snd_proto.c` frente a las lecturas de una captura (§7).
+- `src/audio/turf_sound.c`: el reproductor.
+  - Usa la interfaz de `p3_sound.h`.
+  - El lector de bucles VADPCM y la mezcla repartida son copia de `p3_sound.c`.
+  - `make TF_SNDLOG=1` escribe en el log cada byte recibido.
+
+## 6. Paso 4: el sonido grabado en el cartucho
+
+### Qué se grabó
+
+Se grabaron las 186 órdenes que usa el juego, más la moneda 0F. Las canciones 2C, 2E y 31 y los 255 efectos que no
+se usan quedan fuera, igual que en el §2.
+
+Tres órdenes no tienen nada que grabar:
+- **1089, 108A y 108B salen mudas.** El driver las activa con el registro B0D a 00 (panorama y nivel a 0), así que en
+  el arcade tampoco suenan. En el índice figuran como `silent`: ocupan sus ranuras y no reproducen nada.
+- **El jingle del eyecatch no es de 200-m1.** Lo pide la BIOS con la orden 02 a su propio driver (sm1), en el cuadro
+  288, antes de pasar al m1 del cartucho en el 748. En 200-m1 la orden 02 es la canción vacía. El cartucho ya lleva
+  ese jingle en el logo (`neogeo-jingle.wav64`), así que no se añade al paquete.
+
+### Formato de cada orden
+
+- **Canales.** Va en mono si en la grabación L = R muestra a muestra: 140 efectos y la moneda. Son efectos de uno o
+  dos canales ADPCM-A con panorama centrado. Ningún efecto sale solo por la izquierda o solo por la derecha. Van en
+  estéreo los 19 efectos con L ≠ R (105C-105E, 1062, 1068-106E, 1071, 1072, 1077-107A, 1085, 1086) y las 15
+  canciones.
+- **Frecuencia.** Se remuestrea con el mismo convertidor de `p3_rate.py`, a razón exacta.
+  - 24 000 Hz si solo hay ADPCM-A. El contenido del chip es de 18 518 Hz, así que todo queda por debajo de 12 kHz.
+  - 32 000 Hz si hay FM, SSG o ADPCM-B.
+- **Final.** Sin bucle, el corte acaba en la última muestra distinta de cero.
+- **Bucles.**
+  - El fichero contiene [0, inicio + periodo).
+  - El periodo se lleva al múltiplo de 16 más cercano a la nueva frecuencia y se reproduce a 55 556 · L'/L Hz: el
+    bucle dura lo mismo que en la grabación.
+  - El inicio se lleva a un múltiplo de 32.
+  - `p3_loopchk --fix` escribe el estado del decodificador en el punto de bucle.
+- **Tamaño.** 31,0 MB: 18,7 MB de canciones y 12,2 MB de efectos. `turfmast-p1.z64` ocupa 39,0 MB.
+
+### Bucles, medidos en la grabación (`tools/turf_loops.py`)
+
+**Canciones que terminan.** 26, 28, 2D, 2F y 30 son jingles. Una pista sigue avanzando sin sonar, y por eso el
+catálogo las tomó por canciones con bucle. Última muestra con sonido:
+
+| Canción | Última muestra |
+|---|---|
+| 26 | 3,432 s |
+| 28 | 7,664 s |
+| 2D | 4,435 s |
+| 2F | 11,830 s |
+| 30 | 18,569 s |
+
+2B y 33 también terminan, según el catálogo.
+
+**Canciones con bucle.** Cada pista hace su propio bucle (§4, punto 3), así que dos vueltas se parecen pero no son
+las mismas muestras. El bucle se mide así:
+- El inicio es el del catálogo: los saltos atrás de las ranuras del driver.
+- El periodo se mide sobre la envolvente de 1 ms. Se parte del periodo del catálogo (±50 ms) y se desplaza por la
+  mediana de los desfases de bloque.
+- El error es, en cada bloque de 2 s de la primera vuelta, el desfase que mejor lo alinea con la segunda vuelta.
+
+Es el error de tiempo que se comete al repetir la primera vuelta:
+
+| Canción | Inicio | Periodo medido | Catálogo | Error mediano / p90 / máximo |
+|---|---|---|---|---|
+| 22 | 1,562 s | 98,2661 s | 98,2362 s | 0 / 12 / 30 ms |
+| 23 | 0,991 s | 94,4065 s | 94,3023 s | 1,5 / 5,5 / 37 ms |
+| 24 | 0 | 108,3430 s | 108,3523 s | 4 / 21 / 90 ms (caso 3: las pistas no se dividen) |
+| 25 | 2,086 s | 93,0014 s | 93,0642 s | 3 / 5 / 6 ms |
+| 27 | 2,163 s | 14,3730 s | 14,3709 s | 2 / 5,2 / 7 ms |
+| 29 | 2,356 s | 14,0292 s | 14,0272 s | 1,5 / 3 / 3 ms |
+| 2A | 0,684 s | 35,0801 s | 35,0671 s | 2 / 3,4 / 5 ms |
+| 32 | 3,468 s | 12,9557 s | 12,9483 s | 3 / 5,5 / 8 ms |
+
+Los valores aislados de 30 a 90 ms salen en bloques con poca correlación (mínimo 0,23 en la 22 y −0,03 en la 24).
+Un tick son 6 ms.
+
+**Efectos con bucle.** 105C, 105D y 105E son una nota ADPCM-A que su pista vuelve a activar. El periodo no es un
+número entero de muestras: se mide a la muestra, periodo contra periodo, desde el final del primero.
+
+| Efecto | Periodo | Desfase mediano / máximo | Residuo máximo |
+|---|---|---|---|
+| 105C | 0,7073 s | 0,05 / 0,45 ms | 0,5 dB |
+| 105D | 0,5395 s | 0 / 23,8 ms | 2,3 dB |
+| 105E | 0,9291 s | 0,02 / 17,1 ms | 2,5 dB |
+
+### Reglas en el cartucho (`src/audio/turf_sound.c`, leídas de 200-m1)
+
+**Modo y valor.** Un byte menor que 0x20 es el modo. Algunos actúan en el acto:
+
+| Byte | Rutina | Efecto |
+|---|---|---|
+| 02 | 2101 | Para la música y repone el volumen |
+| 04 | 215D | Para música y efectos |
+| 05 | 4C84 | Para la música |
+| 06 | 504E | Para los efectos |
+| 0C | 210F / 2115 | La palabra siguiente para los efectos que esa palabra empezó, en vez de sonar |
+| 0F | 2156 | La moneda, por 507B. No cambia el modo |
+| 03 | NMI | Reinicio: todo se para, modo 0, volumen entero |
+
+Un byte de 0x20 en adelante es el valor, según el modo:
+
+| Modo | Rutina | Efecto |
+|---|---|---|
+| 00 | 20D4 → 4FA3 | Canción, con el volumen del inicio de canción |
+| 0A | 4F88 / 4D40 | Fundido |
+| 10-1F | 2126 → 507B | Efecto `modo·256 + byte` |
+| 07, 08, 09, 0B | — | El juego no los manda. Se registran si llegan |
+
+**Efecto (507B).**
+1. Se paran sus cuatro palabras de parada (5210). Solo 103C tiene: 108E-1091.
+2. Cada pista pide ranura con la regla de 50DB, entre 8 ranuras:
+   - Toma una libre (con grupo 0, en el acto; si no, sigue buscando).
+   - Si encuentra una del mismo grupo puesta por otra orden: con prioridad menor que E, la pista se descarta; si no,
+     termina esa pista y toma la ranura.
+   - Si no hay libre, toma la ocupada de mayor prioridad ≥ E (la última entre iguales).
+3. Una ranura queda ocupada durante el tiempo de pista de su orden. Es el `length` del modelo del catálogo:
+   ≥ la última muestra con sonido, con una mediana de +48 ms.
+4. El sonido va en el par de canales del mezclador de la ranura de la primera pista. Si esa ranura se reasigna o se
+   para, el sonido se corta.
+
+La tabla sale de las cabeceras de la ROM (`tools/turf_pack.py headers`, en `index.bin`): grupo, prioridad de cada
+pista, número de pistas, palabras de parada y tiempo de ranura. Grupos de los efectos que se usan:
+
+| Grupo | Efectos | Prioridad |
+|---|---|---|
+| 60 | 49 | 20 |
+| 50 | 38 | 20 |
+| 3 | 19 + 3 | 30 o 20 |
+| 2 | 17 | 30 |
+| 10 | 11 de dos pistas | 30 |
+| Resto | 1 a 8 cada uno | — |
+
+**Fundido 0A n (2185 → 4F88, 4D40).**
+- F808 = 1.
+- Paso = byte de 0x1500 + n, por 16 (FFFF si n = 0).
+- F804 baja ese paso en cada pasada del bucle principal, una por tick: 71 928 ciclos del 68000. El cartucho cuenta
+  los ticks con los 202 752 ciclos de cada VBlank.
+- El nivel de la música es L × F805 / 255 (tablas 0x1400 y 0x1500, 2D5C). En el cartucho es el volumen del canal de
+  música: F805 / 255.
+- Pasos y duración desde FFFF:
+
+| Fundido | Paso | Ticks | Duración |
+|---|---|---|---|
+| 0A 88 | 144 | 456 | 2,733 s |
+| 0A A0 | 240 | 274 | 1,642 s |
+| 0A C0 | 512 | 128 | 0,767 s |
+
+- Comprobación contra una grabación: canción 27, y a los 5,1 s 0A 88, A0 o C0, frente a la 27 sola, en bloques de
+  100 ms (§7).
+
+### Construcción y prueba
+
+**Construcción:**
+```
+python3 -I tools/turf_render.py
+python3 -I tools/turf_loops.py
+python3 -I tools/turf_pack.py
+make turfmast-p1.z64 P1_PLAY=1
+```
+- `turf_pack.py` necesita `build/audio/p3/libsamplerate_ac64.so` y `build/audio/p3/p3_loopchk`, igual que
+  `p3_rate.py` (`docs/P3_SONIDO.md`).
+- El Makefile copia el paquete a `rom:/tf/` con `TF_SOUND`, que vale para turfmast con `P1_PLAY`. `TF_PACK` cambia
+  el directorio del paquete.
+
+**Prueba en ares** (`make TF_SNDLOG=1`, teclas reales).
+
+Recorrido:
+1. Logo y DIP.
+2. Título (canción 30).
+3. Moneda (0F) y START.
+4. El hoyo, con las canciones y los efectos de selección.
+5. Pausa y golpe.
+6. En otra pasada, moneda y START del jugador 2: «MATCH PLAY FINALS».
+
+Resultado:
+- Sin errores: `TF SOUND 186 commands` y ninguna orden fuera del paquete.
+- `KOF P2 TIME` por cada 1024 pasos:
+  - played 20-25, dropped 0, ignored 0;
+  - `snd_update` de 0,65 ms de media y 6,4 ms de máximo.
+- La AI se quedó sin datos 13-14 veces, 690-710 ms en total. Coincide con pasos largos de la lógica: el paso medio ya
+  era de 19,2-19,6 ms sin sonido, y el máximo de 144-199 ms.
+- ares corre sin driver de audio, así que el sonido no se ha escuchado. Falta probarlo en la consola.
+
+## 7. Desviaciones (con cifras)
+
+1. **Caso 1: música y efectos comparten canales.** El reparto no es un canal 6 fijo.
+   - El asignador 4A03 / 4389 (ADPCM-A: 480E, los seis bloques desde F907) da a cada nota un canal de su tipo.
+     Primero uno libre (puntuación 2-3). Si no hay, el ocupado de mayor prioridad, siempre que sea ≥ la de la pista
+     (49CA).
+   - El canal 6 de los efectos aislados es solo el que elige el asignador cuando están todos libres.
+   - Un efecto quita una nota a la música solo cuando suenan los seis ADPCM-A. Es entonces la nota de prioridad FC-FF
+     (las de prioridad 00 no se le quitan). Después la música reparte sus notas entre los canales que le quedan.
+   - Separar en las grabaciones «las notas del canal 6» no reproduciría eso, así que no se hace: 0 bytes y 0 coste de
+     mezcla.
+   - Lo que queda como desviación es el tiempo en que los seis ADPCM-A suenan a la vez (`tools/turf_pcma_busy.py`).
+     Ahí, en el arcade, un efecto ADPCM-A cortaría una nota de la música:
+
+| Canción | Seis a la vez | Canción | Seis a la vez |
+|---|---|---|---|
+| 22 | 28,2 % | 2A | 90,7 % |
+| 23 | 44,6 % | 32 | 9,0 % |
+| 24 | 19,3 % | 26 | 3,3 % (antes de terminar) |
+| 25 | 43,4 % | 28 | 50,6 % (antes de terminar) |
+| 27 | 43,1 % | 2F | 19,7 % (antes de terminar) |
+| 29 | 61,8 % | 30 | 15,0 % (antes de terminar) |
+
+   2B, 2D y 33 nunca llegan a seis. Los 9 efectos SSG compiten igual con el SSG de la música; no se ha medido.
+2. **Caso 2: ticks perdidos con carga.** La música grabada aislada no pierde los ticks que perdería con efectos a la
+   vez. Con 40 pares de efectos sobre la canción 30, las marcas se retrasan hasta 8,5 ms (§4).
+3. **Caso 3: bucles.** Ver la tabla del §6: error mediano de 0 a 4 ms y máximo de 90 ms (canción 24).
+4. **Fundidos.** Ganancia medida frente al modelo F805/255, en bloques de 100 ms:
+   - **0A A0:** en los 50 cuadros que el juego deja antes de la canción siguiente, entre −1,6 y 0,0 dB.
+   - **0A C0:** en los 37 cuadros antes del reinicio de la BIOS, entre −0,9 y +0,2 dB.
+   - **0A 88**, usado una vez: dentro de 2 dB hasta −14 dB (2,1 s). Después el modelo baja más despacio que el
+     arcade.
+   - **Lo que el fundido no baja.** Al acabar el fundido, en el arcade siguen sonando a −15 dB las partes que no
+     pasan por F805 (ADPCM-A y SSG en la canción 27). En el juego nunca se llega a oír: la orden siguiente (canción
+     nueva o reinicio) llega antes del final.
+   - **Tick.** El cartucho fija el volumen una vez por VBlank, que son 2,82 ticks. Eso añade como máximo 0,2 dB en
+     0A C0.
+5. **Tiempo de ranura.** Sale del modelo del driver, no de la grabación. Una ranura que el driver libera al acabar
+   la pista mientras la nota sigue sonando se libera aquí a la vez que en el driver, pero el sonido grabado sigue
+   hasta que otra pista toma la ranura.
+6. **Pistas de un mismo efecto.** El sonido entero va con la primera pista. Si la segunda pista de un efecto de dos
+   pistas pierde su ranura, la grabación no se recorta. Afecta a 17 efectos de dos pistas.
+7. **Palabra de la moneda.** El driver guarda en la ranura de la moneda la palabra anterior (F81B y F81C no cambian
+   con 0F). Aquí se guarda 000F. Solo importaría para una parada o un 0C de esa palabra, y el juego no los manda.
+8. **Marcas** (punto 7, `tools/turf_marks_check.py`).
+   - Respuestas de la tabla del carril A (`snd_proto.c`) frente a lo que leyó el 68000 en MAME:
+     - `chain_boot`: 8 marcas, 1 lectura distinta, error máximo 1 cuadro.
+     - `chain_hole1`: 3 marcas, 0 distintas.
+     - `putt_holein` (`probe_watch.lua KOF_REPLY=1`, con la canción 2D de DOUBLE BOGEY y efectos a la vez): 3
+       marcas, 1 lectura distinta, error máximo 1 cuadro (la marca 81 del cuadro 6348).
+   - **Error máximo: 1 cuadro.**
+   - Código que espera las marcas en 0x102EA2:
+     - 0x7E302 (cuadros 1187-1220) y 0x7E402 (1226-1401): la pantalla de título.
+     - 0x7B138: las pancartas de resultado del hoyo. Mientras 0x102EA2 ≠ 0 cuenta y parpadea, y A/B/C la saltan.

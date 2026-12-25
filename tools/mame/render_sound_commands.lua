@@ -31,10 +31,14 @@ local dbg=assert(manager.machine.debugger,'Launch MAME with -debug -debugger non
 local log=assert(io.open(output..'/render.jsonl','w'))
 local screen=manager.machine.screens[':screen']
 local queue={};local cursor=1;local t=0
+-- KOF_RENDER_PREFIX: the bytes before every entry, 6 frames apart (default "03,07", the reset and start above;
+-- turfmast's 200-m1 has no start byte, its 07 is a tempo mode: "03" alone, docs/TURF_SONIDO.md)
+local prefix={}
+for b in (os.getenv('KOF_RENDER_PREFIX') or '03,07'):gmatch('%x+') do prefix[#prefix+1]=tonumber(b,16) end
 local function push(at,kind,value,label) queue[#queue+1]={at=at,kind=kind,value=value,label=label} end
 for _,entry in ipairs(plan) do
- push(t,'write',0x03,entry.label);push(t+6,'write',0x07,entry.label)
- t=t+6+gap
+ for i,b in ipairs(prefix) do push(t+6*(i-1),'write',b,entry.label) end
+ t=t+6*(#prefix-1)+gap
  push(t,'start',0,entry.label)
  for i,b in ipairs(entry.bytes) do push(t+i-1,'write',b,entry.label) end
  t=t+entry.frames

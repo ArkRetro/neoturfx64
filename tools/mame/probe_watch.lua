@@ -55,6 +55,19 @@ if os.getenv('KOF_LATCH') == '1' then
     if offset == 0x320000 and (mask & 0xff00) ~= 0 then llog:write(string.format('%d %06x %02x\n', frame, pcst.value, (data >> 8) & 0xff)) end
   end)
 end
+-- KOF_REPLY=1: the latch's writes and the 68000's reads of the reply (0x320000), as debug.log's "IOW/IOR pc=PC
+-- a=320000 d=BYTE c=CYCLE" lines (the cycle: the emulated time x 12 MHz) in reply.log (tools/turf_marks_check.py)
+local rplog, rptap, rwtap
+if os.getenv('KOF_REPLY') == '1' then
+  rplog = io.open(out .. '/reply.log', 'w')
+  local function cyc() local t = manager.machine.time; return math.floor(t.seconds * 12000000 + t.attoseconds / 1e18 * 12000000 + 0.5) end
+  rwtap = sp:install_write_tap(0x320000, 0x320001, 'rpw', function(offset, data, mask)
+    if offset == 0x320000 and (mask & 0xff00) ~= 0 then rplog:write(string.format('IOW pc=%06X a=320000 d=%X c=%d\n', pcst.value, (data >> 8) & 0xff, cyc())) end
+  end)
+  rptap = sp:install_read_tap(0x320000, 0x320001, 'rpr', function(offset, data, mask)
+    if offset == 0x320000 and (mask & 0xff00) ~= 0 then rplog:write(string.format('IOR pc=%06X a=320000 d=%X c=%d\n', pcst.value, (data >> 8) & 0xff, cyc())) end
+  end)
+end
 local dw = {}
 for x in (os.getenv('KOF_DUMP') or ''):gmatch('%d+') do dw[#dw + 1] = tonumber(x) end
 local dump = dw[3] and io.open(out .. '/ram.bin', 'wb')
@@ -63,6 +76,7 @@ emu.register_frame_done(function()
   frame = frame + 1
   for _, t in ipairs(rtaps) do t:reinstall() end
   if ltap then ltap:reinstall() end
+  if rptap then rptap:reinstall(); rwtap:reinstall() end
   local changed = false
   for _, a in ipairs(watch) do
     local v = sp:read_u8(a)
