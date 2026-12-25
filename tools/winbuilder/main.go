@@ -1,5 +1,5 @@
-// Pulstar N64 builder: rebuilds pulstar.z64 from the user's own MAME 0.264 sets
-// (pulstar.zip and neogeo.zip). Adapted from Metal Slug X64's tools/winbuilder.
+// Neo Turf Masters N64 builder: rebuilds neoturfmasters.z64 from the user's own MAME 0.264 sets
+// (turfmast.zip and neogeo.zip). Adapted from Metal Slug X64's tools/winbuilder.
 //
 // The cartridge data is shipped only as an encrypted payload (payload.bin,
 // embedded at build time, never in git). The key is the SHA-256 of the

@@ -13,11 +13,11 @@ import (
 	"os"
 )
 
-// packMain (developer only): -pack ROM.z64 OUT.bin pulstar.zip neogeo.zip
+// packMain (developer only): -pack ROM.z64 OUT.bin turfmast.zip neogeo.zip
 // Encrypts a verified cartridge with the key of the original files.
 func packMain(args []string) error {
 	if len(args) < 4 {
-		return errors.New("uso: -pack ROM.z64 payload.bin pulstar.zip neogeo.zip")
+		return errors.New("uso: -pack ROM.z64 payload.bin turfmast.zip neogeo.zip")
 	}
 	rom, err := os.ReadFile(args[0])
 	if err != nil {
