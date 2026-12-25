@@ -79,7 +79,7 @@ static void video(uint32_t j) {
         uint32_t h = 2166136261u;
         for (int i = 0; i < 0x8600; i++) { h = (h ^ (NEO.vram[i] & 0xff)) * 16777619u; h = (h ^ (NEO.vram[i] >> 8)) * 16777619u; }
         for (int i = 0; i < 0x1000; i++) { h = (h ^ (pal[i] & 0xff)) * 16777619u; h = (h ^ (pal[i] >> 8)) * 16777619u; }
-        fprintf(vid, "%u %u %08x\n", j, (unsigned)(NEO.ram[0x1008] << 8 | NEO.ram[0x1009]), h);
+        fprintf(vid, "%u %u %08x\n", j, P1_GSTEP(), h);
     }
     if (vdump) {
         char k[16]; snprintf(k, sizeof k, ",%u,", j);
@@ -167,11 +167,24 @@ log:;
     uint8_t now[8] = {p1_energy, NEO.ram[0x16ad] ? 1 : 0, st, NEO.ram[0x132a], NEO.ram[0x132b], NEO.ram[0x1736], NEO.ram[0x1ab0] ? 1 : 0, 0};
     if (first || memcmp(now, last, sizeof now))
         fprintf(stderr, "EN vb %u step %u energy %u inv %u(%u) state %02x lives %u/%u turn %u demo %u absorbed %u deaths %u shots %u\n", j,
-                (unsigned)(NEO.ram[0x1008] << 8 | NEO.ram[0x1009]), p1_energy, now[1], NEO.ram[0x16ad], st, now[3], now[4], now[5], now[6],
+                P1_GSTEP(), p1_energy, now[1], NEO.ram[0x16ad], st, now[3], now[4], now[5], now[6],
                 p1_energy_absorbed, p1_energy_deaths, shots);
     memcpy(last, now, sizeof now); first = 0;
 }
+/* P1_REPLY=FILE (tools/turf_cmp.py --replies: "VBlank reply count" lines, decimal and hex): what counts time and not steps, as
+ * the capture had it at that step: the reply the game reads (0x80412) and its count of VBlanks 0x102E55, before the IRQ1
+ * handler's own +1. The checks only */
+static FILE *repf; static long rep_at = -1; static unsigned rep_v, rep_c;
+static void reply_rec(uint32_t j) {
+    static int once; if (!once++ && getenv("P1_REPLY")) { repf = fopen(getenv("P1_REPLY"), "r"); if (!repf) { perror("P1_REPLY"); exit(2); } }
+    if (!repf) return;
+    for (;;) {
+        if (rep_at >= 0 && rep_at <= (long)j) { p1_reply_rec = (int)rep_v; NEO.ram[0x2e55] = (uint8_t)rep_c; rep_at = -1; }
+        if (rep_at >= 0 || fscanf(repf, "%ld %x %x", &rep_at, &rep_v, &rep_c) != 3) return;
+    }
+}
 static void on_vblank(uint32_t j) {
+    reply_rec(j);
     if (enlog) energy_log(j);
 #ifdef NAT_OVL_HOST
     static int once; if (!once++ && getenv("P1_OVLSEQ")) { nat_ovl_seqf = fopen(getenv("P1_OVLSEQ"), "wb"); if (!nat_ovl_seqf) { perror("P1_OVLSEQ"); exit(2); } }
@@ -205,9 +218,9 @@ static void on_vblank(uint32_t j) {
     }
     if (save_n && j == save_n) { p1_state_save(save_st, p1_now); savef = fopen(save_in, "wb"); if (!savef) { perror(save_in); exit(2); } }
     const uint8_t *m = NEO.ram + (R.a[7] & 0xffff);
-    if (trace) fprintf(stderr, "VB %u pc %06x step %u\n", j, (unsigned)(m[2] << 24 | m[3] << 16 | m[4] << 8 | m[5]) & 0xffffff, (unsigned)(NEO.ram[0x1008] << 8 | NEO.ram[0x1009]));
+    if (trace) fprintf(stderr, "VB %u pc %06x step %u\n", j, (unsigned)(m[2] << 24 | m[3] << 16 | m[4] << 8 | m[5]) & 0xffffff, P1_GSTEP());
     if (out) { uint32_t h[4] = {0x52315031u, j, 0xffffffffu, R.a[7]}; fwrite(h, 4, 4, out); fwrite(NEO.ram, 1, 0x10000, out); }
-    if (j > nsteps) { fprintf(stderr, "p1boot: %u VBlanks, step %u, %u sound commands\n", j - 1, (unsigned)(NEO.ram[0x1008] << 8 | NEO.ram[0x1009]), p1_nsnd); exit(0); }
+    if (j > nsteps) { fprintf(stderr, "p1boot: %u VBlanks, step %u, %u sound commands\n", j - 1, P1_GSTEP(), p1_nsnd); exit(0); }
 }
 int main(int argc, char **argv) {
     if (argc < 5) { fprintf(stderr, "usage: p1boot IMAGE BIOS INPUTS STEPS [OUT]\n"); return 2; }

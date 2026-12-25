@@ -92,7 +92,7 @@ extern uint32_t nat_hw_ticks, nat_ret, nat_acc;
 extern int nat_ovl_self;
 void nat_fatal(const char *why, uint32_t pc);
 #ifdef NAT_NOTIME
-void nat_p1_wait(uint32_t pc); extern int p1_clock; int p1_tp_pass(void); void nat_p1_delay(uint32_t cyc);   /* (P2: src/native/p1hw.c) */
+void nat_p1_wait(uint32_t pc); extern int p1_clock; int p1_tp_pass(void); void nat_p1_delay(uint32_t cyc); extern int32_t p1_hcyc;   /* (P2: src/native/p1hw.c) */
 #endif
 void nat_exc(uint32_t vec, uint32_t pc);
 int nat_exact(uint32_t pc, const uint32_t *cps, const uint16_t *spans, int n);
@@ -191,7 +191,7 @@ uint32_t p1_vblank(uint32_t pc);
 uint32_t p1_irq2(uint32_t pc);
 int p1_again(void);   /* (p1hw.c p1_repeat: more VBlanks at the same wait) */
 void p1_irq_end(void);   /* (p1hw.c p1_in_irq: the handlers' reads apart from the logic's) */
-extern int p1_clock; int p1_tp_pass(void); void nat_p1_delay(uint32_t cyc); uint32_t p1_irq2_late(uint32_t pc);   /* (P2: p1hw.c) */
+extern int p1_clock; int p1_tp_pass(void); void nat_p1_delay(uint32_t cyc); extern int32_t p1_hcyc; uint32_t p1_irq2_late(uint32_t pc);   /* (P2: p1hw.c) */
 static void nat_p1_take_r(uint32_t pc);
 #endif
 NAT_SHARED void nat_fatal(const char *why, uint32_t pc) {
@@ -324,6 +324,14 @@ NAT_SHARED int nat_exact(uint32_t pc, const uint32_t *cps, const uint16_t *spans
 #endif
     NAT_G_OUT; int k = nat_exact_r(pc, cps, spans, n); NAT_G_IN; return k;
 }
+#ifdef NAT_NOINTERP
+/* no interpreter in the program (turfmast): code with no native function is an address the analysis of the ROM
+ * (tools/code_pointers.py) did not find: the game stops there, its address on the error screen (nat_fatal) */
+uint64_t m68k_interp_insns, m68k_interp_runs;   /* (kof_main.c's panel: none) */
+static __attribute__((noreturn)) int nat_exact_r(uint32_t pc, const uint32_t *cps, const uint16_t *spans, int n) {
+    (void)cps; (void)spans; (void)n; nat_fatal("no native code", pc); __builtin_unreachable();
+}
+#else
 /* the exact runs' decoded instructions, by PC (direct-mapped, the full PC its tag), only for code that never changes:
  * the P ROM's first megabyte past the vectors (0x000000-0x00007f is the BIOS's or the cartridge's by the latch) and
  * the BIOS (0xc00000-0xcfffff); work RAM and the banked P ROM (0x200000-0x2fffff) are decoded every time.
@@ -475,6 +483,7 @@ static int nat_exact_r(uint32_t pc, const uint32_t *cps, const uint16_t *spans, 
         pc = npc;
     }
 }
+#endif   /* NAT_NOINTERP */
 /* a call came back with another address than its return address, which is still on the stack at sp: the
  * routine jumped there with an RTS (PEA / MOVE.L An,-(A7); RTS, maybe over a continuation it pushed too, as
  * 0x0f62a6); that code runs at the same level until it returns for real */
