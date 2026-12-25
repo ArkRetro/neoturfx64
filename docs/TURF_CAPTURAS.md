@@ -167,9 +167,27 @@ This is match_join with P1's D held 40 frames at 6080, 6380 and 7020, and P2's D
 Nothing changes on screen.
 The read at 0xF4CC (match play with D held) never runs, and 0x10D4BC does not change.
 
-## Not reached
+## Pending: name entry (not recorded)
 
-Name entry has not been reached yet.
-It follows a top-5 score on the BEST SCORE table, whose 5th entry is +4 over 18 holes.
-round_18 ends 32nd, far from it.
-It needs a search of each shot over aim, power and height.
+Name entry needs a top-5 score on BEST SCORE (the 5th entry is +4 over 18 holes); `round_18` ends 32nd. Recording it
+needs a shot-by-shot search (aim, power, height) with MAME save states and a replay from power-on; postponed.
+
+Variables for that search (MAME 0.264, found in `basic_1credit` dumps):
+- distance to the pin: word 0x10D4AA (also 0x102CF6), about 4 units per yard; e.g. 1792 at the tee of Germany 1
+  (448 y), 72 and 22 for putts of 16.63 m and 5.14 m;
+- stroke about to be played: 0x107006; hole result 0x107026 (0x01 holed, 0xFF given up), cleared with 0x107006;
+- per-hole scores: 18 bytes at 0x107014 (P1) and 0x10703A (P2); player structs 0x107004 / 0x10702A, current player
+  0x107076; course index 0x10D4B8 (byte 0x10D4B9 stored with the record).
+
+Entry points in the 68000 program (static reading):
+- 0x73B72: the end-of-round ranking task (spawned from 0xEEA4). 0x73BB0: 1P stroke play (0x102EBA = 0) sums the
+  player's 18 hole scores (0x73B28) and compares with the 5th record's score at 0x100018 + 0x48 (par 72) at 0x73BF4;
+  if better it spawns 0x73D3C with flag (17,a0) = 1 (0x73C06). 2P (0x102EBA ≠ 0): 0x73C2A orders both players and
+  compares the same way.
+- 0x73D34 / 0x73D3C: the BEST SCORE screen (also from the attract at 0x6B8AC); with the flag it spawns 0x73DC4
+  (0x73D50).
+- 0x73DC4: name entry. Computes the total - 72, finds the rank in the table at 0x100004 (5 entries of 5 bytes:
+  score - 72, three letters initialised to 0xE6, course from 0x10D4B9), shifts the lower entries (0x73DF6-0x73E16),
+  then the input loop at 0x73E74: P1's 0x10D515/0x10D516, or P2's 0x10D520/0x10D521 when 0x107076 = 0x10702A;
+  A (bit 4) confirms a letter (sound 0x1061), three letters; timers (20,a6) = 600 and (74,a6) = 1800 frames; ends at
+  0x74014. The records live in the game's backup block (header: 0xD4 bytes from 0x100000).
