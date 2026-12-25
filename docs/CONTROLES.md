@@ -507,6 +507,18 @@ nunca por tiempo ni al quedar quieta la RAM:
      `0xc12322`. Los manejadores de escritura de la RAM de respaldo
      (`src/native/nhw.c`, `src/neo/neo_hw.c`) marcan `NEO.sram_slot_w`; no
      cambian nada de la emulación.
+     En el cartucho P1 (Neo Turf Masters, Pulstar) la marca la pone
+     `src/native/p1hw.c`; antes no la ponía y la copia de la ranura no
+     llegaba a guardarse.
+   - Neo Turf Masters termina una ronda jugada entera sin pasar por 3: el
+     byte va de 1 a 0. `src/kof_save_watch.h` toma también el paso de 1 o 2
+     a 0 como un GAME OVER.
+   - Cada petición escribe en el log `KOF SAVE request: sectors s fnv1a h`.
+     En el siguiente encendido, `KOF SAVE backup RAM from the FlashRAM,
+     fnv1a h` debe dar el mismo h. Comprobado en ares con turfmast: game over
+     de `basic_1credit` (última petición 60598478) → encendido siguiente
+     60598478; cambio de HOLE(1st) de 3 a 2 en las opciones → 835fe339 →
+     encendido siguiente 835fe339, con HOLE(1st) = 2 en la pantalla.
 
    El disparo es esa escritura, no un número de fotogramas. Se arma una sola
    vez por GAME OVER: se desarma al guardar y se rearma en el siguiente paso

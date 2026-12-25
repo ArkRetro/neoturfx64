@@ -353,13 +353,14 @@ static void ai_dump(const short *b, int len, uint32_t n) {
     static char o[4 * 1280 * 4 / 3 + 64];   /* (libdragon's buffer at 32 kHz: 1280 samples) */
     const uint8_t *p = (const uint8_t *)b; int m = len * 4, k = 0;
     int32_t d = (int32_t)(play_end - TICKS_READ()); if (d < 0) d = 0;
-    k = sprintf(o, "KOF AI %lu %lu ", (unsigned long)n, (unsigned long)TICKS_TO_US((uint32_t)d) / 1000);
+    /* (no sprintf, no fputs: those libc members would not fit the P1 layout's slot for the unnamed .text; debugf with
+     * arguments is the fprintf already linked) */
     for (int i = 0; i < m; i += 3) {   /* (the last group zero-padded: the reader takes len * 4 bytes) */
         uint32_t v = (uint32_t)p[i] << 16 | (uint32_t)(i + 1 < m ? p[i + 1] : 0) << 8 | (i + 2 < m ? p[i + 2] : 0);
         o[k++] = t[v >> 18]; o[k++] = t[v >> 12 & 63]; o[k++] = t[v >> 6 & 63]; o[k++] = t[v & 63];
         if (k > (int)sizeof o - 8) break;
     }
-    o[k++] = '\n'; o[k] = 0; fputs(o, stderr);
+    o[k] = 0; debugf("KOF AI %lu %lu %s\n", (unsigned long)n, (unsigned long)TICKS_TO_US((uint32_t)d) / 1000, o);
 }
 #endif
 static void mix_end(void) {

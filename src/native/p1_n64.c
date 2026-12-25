@@ -281,6 +281,12 @@ static void play_vblank(uint32_t j) {
 #ifdef KOF_CRASH_TEST
     if (j == 400) crash_test();
 #endif
+#ifdef TF_HOLD   /* make TF_HOLD=a:b:..: at those steps "KOF HOLD step" and 2 s of the picture as it is (the sound fed), for a screenshot to set against MAME's frame */
+    { static const uint32_t hl[] = {TF_HOLD}; for (unsigned i = 0; i < sizeof hl / sizeof hl[0]; i++) if (hl[i] == j) {
+        debugf("KOF HOLD %lu\n", (unsigned long)j); uint32_t t0 = TICKS_READ();
+        while (TICKS_READ() - t0 < TICKS_FROM_MS(2000)) p3_sound_update();
+        step_t0 = TICKS_READ(); vi_end = neo_vi_count(); } }
+#endif
 #ifdef TF_WATCH   /* make TF_WATCH=1: "KOF WATCH step address value" when one of these bytes changes (p1boot's P1_WATCH, docs/TURF_CAPTURAS.md) */
     {   static const uint16_t wa[] = {0xfdb6, 0xfdb7, 0x2eba, 0x7006, 0x2ea6}; static int16_t wv[5] = {-1, -1, -1, -1, -1};
         for (int i = 0; i < 5; i++) if (NEO.ram[wa[i]] != wv[i]) { wv[i] = NEO.ram[wa[i]]; debugf("KOF WATCH %lu %06x %02x\n", (unsigned long)j, 0x100000u | wa[i], (unsigned)wv[i]); } }
