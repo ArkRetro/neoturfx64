@@ -25,7 +25,7 @@ el juego por bueno. Tabla: `tools/game.py`.
 * **IRQ1** (vector 25): 0xE440; si el bit 7 de 0x10FD80 está a 0 salta a la BIOS (0xC00438). RTE en 0xE4AC. Llama a
   0xD430 y 0xE4AE, a la BIOS (0xC004CE, 0xC0044A) y copia 0x102EAC al modo del LSPC (0x3C0006).
 * **IRQ2** (vector 26): 0xE41C; la reconoce (0x3C000C = 2) y llama a la rutina cuyo puntero está en 0x102EA8. RTE en
-  0xE43A. Falta comprobar en qué pantallas la enciende.
+  0xE43A. Las pantallas que la encienden: `docs/TURFMAST_NATIVO.md`.
 * 0xE4AE lee el modo del LSPC y guarda su bit 3 (50/60 Hz) en 0x102EAE.
 
 ## 3. Capturas de MAME 0.264 (BIOS euro, DSW 0xbf, fecha fija; `build/cap/`, nunca en git)

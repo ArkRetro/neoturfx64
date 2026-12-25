@@ -81,14 +81,14 @@ def solve1(traces, ban, heads=(0x122, 0x128, 0x12e, 0x134)):
                 if s.setdefault(b, k) != k: return None
         del bad[a]; return c
     def ended(a):   # what is before a ends a routine
-        return w(a - 2) in (0x4e75, 0x4e73) or (w(a - 2) & 0xff00 == 0x6000 and w(a - 2) & 0xff) or w(a - 4) in (0x6000, 0x4efa) \
+        return w(a - 2) in (0x4e75, 0x4e73, 0x4e4f) or (w(a - 2) & 0xff00 == 0x6000 and w(a - 2) & 0xff) or w(a - 4) in (0x6000, 0x4efa) \
             or w(a - 6) == 0x4ef9 or w(a - 2) & 0xfff8 == 0x4ed0
     ent, E, done, tabs = set(), {}, set(), {}; lost.clear()
     longs = [l(a) for a in range(0x400, len(rom) - 3, 2)]
     # the animation scripts (0x68618: a byte of operation, table 0x68628) hold their routines in 24 bits: 3 calls one
     # (0x68732), 0xA leaves for one (0x6886A)
-    longs += [v & 0xffffff for v in longs if v >> 24 in (3, 10)]
-    longs = sorted({v for v in longs if 0x400 <= v < LIM and not v & 1 and ended(v)})
+    ops = {v & 0xffffff for v in longs if v >> 24 in (3, 10)}   # (some of these begin after data: 0x6F0C6)
+    longs = sorted({v for v in longs + list(ops) if 0x400 <= v < LIM and not v & 1 and (v in ops or ended(v))})
     at = {}   # where the ROM's data has each longword
     for a in range(0x400, len(rom) - 3, 2):
         v = l(a)
@@ -123,6 +123,19 @@ def solve1(traces, ban, heads=(0x122, 0x128, 0x12e, 0x134)):
                     if j.op in ('jsr', 'bsr', 'jmp', 'bra'): return bool(j.targets) and j.targets[0] in calls
                     q += j.length
                 return 0
+            def jumps(r):   # An goes to a JMP / JSR (An) of the same routine, the branches followed (0xB3BE, 0xB3DA)
+                todo, seen = [p + i.length], set()
+                while todo and len(seen) < 24:
+                    q = todo.pop(); j = insns.get(q)
+                    if j is None or q in seen: continue
+                    seen.add(q)
+                    if j.op in ('jmp', 'jsr') and not j.targets:
+                        if w(q) & 0x3f == 0x10 | r: return 1
+                        continue
+                    if j.op in ('lea', 'movea') and j.ops[1] == ('a', r) or j.op in ('jsr', 'bsr', 'jmp') or j.flow in ('ret', 'trap', 'illegal'): continue
+                    if j.flow != 'jump': todo.append(q + j.length)
+                    todo += j.targets
+                return 0
             if p >= LIM: continue
             o = i.ops[0] if i.ops else None
             if i.op in ('move', 'movea') and i.size == 'l' and o[0] == 'imm': v = o[1]
@@ -131,6 +144,7 @@ def solve1(traces, ban, heads=(0x122, 0x128, 0x12e, 0x134)):
             if v is not None and 0x400 <= v < LIM:
                 t = i.ops[1] if len(i.ops) > 1 else None
                 take(v, 3 if i.op == 'move' and (t[0] == 'ind' or t == ('absl', 0x102ea8))
+                     or i.op in ('lea', 'movea') and t[0] == 'a' and jumps(t[1])
                      or i.op != 'move' and (t == ('a', 1) and then(1, (0x4c6, 0x540)) or t == ('a', 0) and then(0, (0xd510,))) else 2)
             if i.op == 'movea' and i.size == 'l' and o[0] == 'pcidx' and w(p) & 0xf1ff == 0x207b and w(p + 2) & 0x8f00 == 0:
                 # a table of longwords: its routines, up to code or two longwords running that are no address (the
@@ -146,6 +160,7 @@ def solve1(traces, ban, heads=(0x122, 0x128, 0x12e, 0x134)):
             else: tab = None
             if tab is not None and tab < LIM:
                 q = p + i.length if i.op == 'movea' else q + j.length
+                while q in insns and insns[q].op == 'movem': q += insns[q].length   # (0x8376: the registers saved first)
                 rk = 3 if q in insns and insns[q].op in ('jmp', 'jsr') and not insns[q].targets else 2
                 a = tab; t, end, no = [], LIM, 0
                 while a + 4 <= end and a not in insns and no < 2:

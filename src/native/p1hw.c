@@ -39,6 +39,18 @@ static uint16_t v_off, v_mod;
 uint8_t p1_reply;   /* the sound reply latch (the start's: docs/P1_SIN_MAQUINA.md) */
 
 static void unmod(uint32_t a) { if (!p1_unmapped) p1_unmapped = a | 0x1000000u; }
+#ifdef GAME_TURFMAST
+/* the word on the bus of an unmapped read (MAME's unmapped_r: the prefetched next opcode). 0x62400 goes through the list
+ * of the hole's trees and flags with no test for its empty entries, 0xFFFFFFFF: its three CMPI.B #n,(A1), of two words
+ * each, read 0xFFFFFF. Any other one is not known and is told (p1_unmapped) */
+uint16_t p1_open_bus(uint32_t a) {
+    const uint32_t pc = R.ipc & 0xffffffu;
+    if (pc == 0x6241a || pc == 0x62422 || pc == 0x6242a) return (uint16_t)mr16(pc + 4);
+    unmod(a); return 0;
+}
+#else
+#define p1_open_bus(a) (unmod(a), 0)
+#endif
 void m68k_mask_changed(void) { }
 #ifndef P1_NHW   /* (the N64: kof_main.c's, with R) */
 uint32_t m68k_exception(uint32_t vector, uint32_t return_pc) {
@@ -111,7 +123,7 @@ uint32_t p1_nresets;
  * movem's 8 = 354 cycles; 4 cycles a word after it). The instruction the 68000 was in at the firing (its rest delays
  * the exception) is not known without time: 0 is taken (docs/P1_SIN_MAQUINA.md, P2) */
 static uint32_t frame(uint32_t pc, int lvl);
-static uint32_t d_counter; static uint8_t dpv_ctrl; static uint64_t dpv_period; static uint32_t irq2_k;
+static uint32_t d_counter;
 uint32_t p1_irq2_word;   /* (P1_NHW: 4 cycles a palette word in the handler) */
 uint32_t p1_irq2_n;      /* IRQ2 handlers run (P2) */
 #if defined GAME_TURFMAST
@@ -119,13 +131,27 @@ uint32_t p1_irq2_n;      /* IRQ2 handlers run (P2) */
  * on, every two lines, another column of sprite 1's chain (VRAM 0x8401) and its shape, and the handler loads the counter
  * again by itself (LOAD_RELATIVE, 0x20). So the timer as MAME's neogeo.cpp has it: irq2_at, the next firing, in
  * cycles of this frame; the counter's low word with 0x20 sets it from the write's time; the DPV with 0x40; each firing
- * with 0x80. The write's time: the firing, the exception (44 cycles) and the handler's own cycles up to the
- * instruction (p1_hcyc, R.ileft: native68k.py TIMED); the rest of the instruction that the 68000 was in at the firing
- * is not known without time: 0 is taken (in MAME up to some 20 cycles more, of the 768 of a line) */
+ * with 0x80. The write's time: the firing, the instruction's end, the exception (44 cycles, 6 and the wait for the
+ * E clock: neo_hw.c neo_hw_take_irq), the handler's own cycles up to the instruction (p1_hcyc, R.ileft: native68k.py
+ * TIMED) and the access's place in it (nat_acc). The 68000 is in the step's wait (0xD59C: ADDQ.W, TST.B, BEQ of 20, 16
+ * and 10 cycles, each with its interrupt check 4 before its end: tools/m68k_irqtable.py), where the handler before left
+ * it. Where the frame's first firing finds it is not known without time: the check at that very cycle is taken (in
+ * MAME up to 20 cycles more, of the 768 of a line) */
 int32_t p1_hcyc;
 #define IRQ2_OFF INT64_MAX
 static int64_t irq2_at = IRQ2_OFF, irq2_t0; static int irq2_in;
-static int64_t irq2_now(void) { return irq2_in ? irq2_t0 + R.ileft : 90; }
+extern uint32_t nat_acc;
+static uint32_t irq2_acc; static int irq2_k = -1; static int64_t irq2_ret;   /* the wait's next instruction, and when */
+static void irq2_access(void) { irq2_acc = (nat_acc & 0xff) ? (nat_acc & 0xff) - 1 : 0; nat_acc >>= 16; }
+static int64_t irq2_now(void) { return irq2_in ? irq2_t0 + R.ileft + irq2_acc : 90; }
+static int64_t irq2_end(uint32_t pc, int64_t t) {   /* the end of the instruction that takes the firing at t */
+    static const uint8_t len[3] = {20, 16, 10};
+    if (pc != 0xd5a2) return t + 4;
+    if (irq2_k < 0) { irq2_k = 1; return t + 4; }
+    int64_t e = irq2_ret;
+    do { e += len[irq2_k]; irq2_k = (irq2_k + 1) % 3; } while (e - 4 < t);
+    return e;
+}
 static int64_t irq2_period(void) { return 2 * ((int64_t)d_counter + 1); }
 static void counter_w(uint32_t a, uint16_t d) {
     if (((a >> 1) & 7) == 4) d_counter = (d_counter & 0xffff) | (uint32_t)d << 16;
@@ -134,26 +160,28 @@ static void counter_w(uint32_t a, uint16_t d) {
         if ((NEO.irq2ctrl & 0x20) && d_counter != 0xffffffffu) irq2_at = irq2_now() + irq2_period();
     }
 }
-void (*p1_irq2_hook)(int64_t t);   /* (the host's checks: each IRQ2 taken) */
 static uint32_t frame(uint32_t pc, int lvl);
 uint32_t p1_irq2_late(uint32_t pc) {   /* the next firing before the next DPV, its handler (0: none left) */
+    if (irq2_in) irq2_ret = irq2_t0 + p1_hcyc;
     irq2_in = 0;
     while (irq2_at < P1_FRAME_CYCLES + 572) {
         int64_t t = irq2_at;
         irq2_at = (NEO.irq2ctrl & 0x80) && d_counter != 0xffffffffu ? t + irq2_period() : IRQ2_OFF;
         if (!(NEO.irq2ctrl & 0x10)) continue;
-        irq2_in = 1; irq2_t0 = t + 44; p1_hcyc = 0; R.ileft = 0; p1_irq2_n++;
-        if (p1_irq2_hook) p1_irq2_hook(t);
+        const int64_t b = irq2_end(pc, t); const uint64_t c = p1_vb_next - P1_FRAME_CYCLES + (uint64_t)b;
+        irq2_in = 1; irq2_t0 = b + 50 + (int64_t)((15 - c % 10) % 10); p1_hcyc = 0; R.ileft = 0; p1_irq2_n++;
         return frame(pc, 2);
     }
     return 0;
 }
 /* (at a VBlank: the frame's own cycles, then the DPV's reload, before the IRQ1 handler's writes) */
 static void irq2_dpv(void) {
+    irq2_k = -1;
     if (irq2_at != IRQ2_OFF) irq2_at -= P1_FRAME_CYCLES;
     if ((NEO.irq2ctrl & 0x40) && d_counter != 0xffffffffu) irq2_at = 572 + irq2_period();
 }
 #else
+static uint8_t dpv_ctrl; static uint64_t dpv_period; static uint32_t irq2_k;
 static void counter_w(uint32_t a, uint16_t d) {
     if (((a >> 1) & 7) == 4) d_counter = (d_counter & 0xffff) | (uint32_t)d << 16;
     else if (((a >> 1) & 7) == 5) d_counter = (d_counter & 0xffff0000u) | d;
@@ -390,8 +418,9 @@ void mw16(uint32_t a, uint16_t v) {
     /* the VRAM ports and the palette: nhw.h's writers, as src/native/native_rt.h nat_w16_hot has them in the product */
     uint32_t m = a & 0xfe000eu;
 #if defined GAME_TURFMAST
+    irq2_access();
     if (irq2_in) {   /* (IRQ2's: each at its line; one after the VBlank's start, as after the last line, not into the next frame) */
-        nhw_cyc = nhw_h.frame_at - P1_FRAME_CYCLES + (uint64_t)(irq2_t0 + R.ileft);
+        nhw_cyc = nhw_h.frame_at - P1_FRAME_CYCLES + (uint64_t)irq2_now();
         if (nhw_cyc >= nhw_h.frame_at) nhw_cyc = nhw_h.frame_at - 1;
     }
 #endif
@@ -405,6 +434,7 @@ void mw16(uint32_t a, uint16_t v) {
 }
 void mw32(uint32_t a, uint32_t v) { mw16(a, (uint16_t)(v >> 16)); mw16(a + 2, (uint16_t)v); }
 #else
+void (*p1_irq2_whook)(int64_t t, uint32_t addr, uint16_t d);   /* (the host's checks: IRQ2's VRAM writes, their cycle in the frame) */
 /* neogeo_v.cpp get_video_control: the line is a time; P1 gives the VBlank's (line 240, 0x1f0 with v_counter's 0x100):
  * the game tests only bit 3, which the formula keeps 0 at any line (docs/P1_SIN_MAQUINA.md) */
 static uint16_t video_control(void) { return (uint16_t)(0x1f0u << 7 | (NEO.aa_counter & 7)); }
@@ -435,8 +465,7 @@ static uint16_t read16(uint32_t a, uint16_t m) {
         if (a < 0x360000) return port_word(0x340000);
         return port_word(0x380000);
     }
-    unmod(a);
-    return 0;
+    return p1_open_bus(a);
 }
 static void write16(uint32_t a, uint16_t d, uint16_t m) {
     a &= 0xfffffe;
@@ -464,6 +493,9 @@ static void write16(uint32_t a, uint16_t d, uint16_t m) {
         switch ((a >> 1) & 7) {
         case 0: v_off = (d & 0x8000) ? (uint16_t)(d & 0x87ff) : d; break;
         case 1:
+#if defined GAME_TURFMAST
+            if (irq2_in && p1_irq2_whook) p1_irq2_whook(irq2_now(), v_off, d);
+#endif
             NEO.vram[v_off] = d; NEO.dirty_vram[(v_off >> 3) >> 5] |= 1u << ((v_off >> 3) & 31);
             v_off = (uint16_t)((v_off & 0x8000) | ((v_off + v_mod) & 0x7fff));
             break;
@@ -495,7 +527,12 @@ uint8_t mr8(uint32_t a) { a &= 0xffffff; uint16_t w = read16(a, (a & 1) ? 0x00ff
 uint16_t mr16(uint32_t a) { return read16(a, 0xffff); }
 uint32_t mr32(uint32_t a) { uint32_t h = mr16(a); return h << 16 | mr16(a + 2); }
 void mw8(uint32_t a, uint8_t v) { a &= 0xffffff; write16(a, (uint16_t)(v << 8 | v), (a & 1) ? 0x00ff : 0xff00); }
-void mw16(uint32_t a, uint16_t v) { write16(a, v, 0xffff); }
+void mw16(uint32_t a, uint16_t v) {
+#ifdef GAME_TURFMAST
+    irq2_access();
+#endif
+    write16(a, v, 0xffff);
+}
 void mw32(uint32_t a, uint32_t v) { mw16(a, (uint16_t)(v >> 16)); mw16(a + 2, (uint16_t)v); }
 
 #endif

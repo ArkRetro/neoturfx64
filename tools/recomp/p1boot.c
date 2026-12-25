@@ -90,6 +90,17 @@ static void video(uint32_t j) {
         }
     }
 }
+/* P1_IRQ2W=FILE: "VBlank line address data cycle-in-line" of each VRAM write of IRQ2 (turfmast), before that VBlank */
+#ifdef GAME_TURFMAST
+static FILE *irqf; static uint32_t irqj;
+static void irq2_w(int64_t t, uint32_t a, uint16_t d) { fprintf(irqf, "%u %d %x %x %d\n", irqj + 1, (int)(t / 768) - 24, a, d, (int)(t % 768)); }
+extern void (*p1_irq2_whook)(int64_t, uint32_t, uint16_t);
+static void irq2_log(uint32_t j) {
+    irqj = j; if (!irqf && getenv("P1_IRQ2W")) { irqf = fopen(getenv("P1_IRQ2W"), "w"); p1_irq2_whook = irq2_w; }
+}
+#else
+static void irq2_log(uint32_t j) { (void)j; }
+#endif
 static uint8_t *zoomy; static uint32_t lsh, lsn, lspics, lsruns, lsrects; static bool ls_line;
 extern int lspc_no_direct;
 static void lsb(const void *p, size_t n) { const uint8_t *b = p; for (size_t i = 0; i < n; i++) lsh = (lsh ^ b[i]) * 16777619u; }
@@ -192,7 +203,7 @@ static void on_vblank(uint32_t j) {
     static int uonce; if (!uonce++ && getenv("P1_USE")) { usef = fopen(getenv("P1_USE"), "w"); if (!usef) { perror("P1_USE"); exit(2); } }
     if (usef) use_step();
 #endif
-    video(j);
+    video(j); irq2_log(j);
     if (zoomy) lspc_steps(j);
     if (p1_unmapped) { fprintf(stderr, "p1boot: access not modelled %07X at VBlank %u\n", p1_unmapped, j); exit(1); }
     /* P1_PAUSE=1: the port's pause (p1hw.c p1_pause_begin, as p1_n64.c play_vblank): the inputs' VBlanks are the

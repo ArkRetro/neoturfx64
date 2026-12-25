@@ -85,7 +85,7 @@ def main():
     args = sys.argv[1:]
     if args[:1] == ['--out']: OUT = Path(args[1]); args = args[2:]
     OUT.mkdir(parents=True, exist_ok=True); (OUT / 'frames').mkdir(exist_ok=True)
-    (OUT / 'fix.bin').write_bytes(fix_tiles((ROM / '242-s1.s1').read_bytes()) + fix_tiles((ROM / 'sfix.sfix').read_bytes()))
+    (OUT / 'fix.bin').write_bytes(fix_tiles(next(ROM.glob('*-s1.s1')).read_bytes()) + fix_tiles((ROM / 'sfix.sfix').read_bytes()))
     (OUT / 'zoomy.bin').write_bytes((ROM / '000-lo.lo').read_bytes())
     lut = lut_table()
     (OUT / 'palette_lut.bin').write_bytes(bytes(sum(lut, [])))

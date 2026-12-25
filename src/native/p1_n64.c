@@ -281,6 +281,9 @@ void kof98_native_reset(void) {
     uint32_t pc = mr32(4) & 0xffffff;
     p1_clock = 1;
     if (p1_ovl_init) p1_ovl_init();
+#ifdef GAME_TURFMAST
+    extern uint16_t p1_open_bus(uint32_t a); nhw_unmapped = p1_open_bus;
+#endif
     p1_vblank_hook = play_vblank; p1_port_hook = play_port;
     vi_end = neo_vi_count(); step_t0 = TICKS_READ();
     debugf("KOF P2 power-on pc=%06lx sp=%08lx\n", (unsigned long)pc, (unsigned long)R.a[7]);
