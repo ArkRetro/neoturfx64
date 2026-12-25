@@ -305,8 +305,13 @@ YM2610, ni síntesis FM. El §6 explica cómo se hizo y el §7 recoge las desvia
 
 ### Qué se grabó
 
-Se grabaron las 186 órdenes que usa el juego, más la moneda 0F. Después se añadieron 1021 y 10B0, que el juego
-mandó en el cartucho durante la repetición de `round_18` y que no salían en ninguna captura: 188 en total. Las canciones 2C, 2E y 31 y los 255 efectos que no
+Se grabaron las 186 órdenes que usa el juego, más la moneda 0F. En el cartucho, sin embargo, el juego mandó 1021 y
+10B0 (repetición de `round_18`) y 1028 (pulsaciones reales), que no salían en ninguna captura: vienen de las 46
+llamadas que toman la palabra de tablas (§2).
+
+Por eso el paquete lleva ahora todos los efectos de las tablas del driver: 423, más la moneda y las 15 canciones, 441
+órdenes. Con la regla de los lados (abajo) ocupa 35,5 MB, menos que antes con solo 186. 2C, 2E y 31 siguen fuera:
+ninguna llamada ni captura las pide. Las canciones 2C, 2E y 31 y los 255 efectos que no
 se usan quedan fuera, igual que en el §2.
 
 Tres órdenes no tienen nada que grabar:
@@ -320,8 +325,11 @@ Tres órdenes no tienen nada que grabar:
 
 - **Canales.** Va en mono si en la grabación L = R muestra a muestra: 140 efectos y la moneda. Son efectos de uno o
   dos canales ADPCM-A con panorama centrado. Ningún efecto sale solo por la izquierda o solo por la derecha. Van en
-  estéreo los 19 efectos con L ≠ R (105C-105E, 1062, 1068-106E, 1071, 1072, 1077-107A, 1085, 1086) y las 15
-  canciones.
+  estéreo las 15 canciones y los efectos con L ≠ R.
+  - Un efecto con todo en un lado (el otro por debajo de −40 dB, unos 2 LSB rms) va en mono, con la bandera 4
+    (izquierda) u 8 (derecha). El cartucho lo pone en ese lado solo, con el volumen del canal a (1, 0) o (0, 1).
+  - Son 24: 1071-1088, alternando izquierda y derecha.
+  - Quedan 32 en estéreo.
 - **Frecuencia.** Se remuestrea con el mismo convertidor de `p3_rate.py`, a razón exacta, a la frecuencia real del
   DAC de la consola.
   - `audio_init(32000)` pone el divisor de la AI en round(48 681 818 / 32 000) = 1521. Una consola NTSC reproduce,
@@ -333,14 +341,14 @@ Tres órdenes no tienen nada que grabar:
   - `turf_sound.c` pide para cada fichero el paso más cercano a su frecuencia dividida por la del DAC. El paso tiene
     12 bits de fracción y libdragon lo trunca, así que el cartucho entrega a libdragon el centro del intervalo de
     ese paso.
-  - Resultado: paso exacto (1 o 3/4) en todo lo que no tiene bucle. Los bucles quedan a −13…+17 ppm en las canciones
-    y a −90…+136 ppm en 105C-105E.
+  - Resultado: paso exacto (1 o 3/4) en todo lo que no tiene bucle. Los bucles quedan a −13…+6 ppm en las canciones
+    y a −90…+136 ppm en 105C-105F.
 - **Formato.** Cada fichero se descodifica en el anfitrión como lo hace la consola (`tools/wav64_dec.c`, con el
   descodificador VADPCM de libdragon) y se compara con su entrada.
   - El codificador VADPCM satura con las ondas cuadradas del SSG. La moneda 0F, por ejemplo, daba una SNR de
     −0,6 dB y 118 muestras a fondo de escala, que se oían como chasquidos; la consola sacaba exactamente eso.
-  - Los ficheros que saturan o quedan por debajo de 20 dB de SNR van en PCM de 16 bits. Son 10: 0F, 1045, 104E,
-    104F, 1050, 1051, 1061, 1067, 1077 y 1079.
+  - Los ficheros que saturan o quedan por debajo de 20 dB de SNR van en PCM de 16 bits. Son 8, todos cortos: 0F,
+    1045, 104E, 104F, 1050, 1051, 1061 y 1067. 1073, 1076, 1077 y 1079 saturaban en estéreo, pero en mono no.
   - El resto va en VADPCM, con una SNR de 20,3 dB como mínimo y 27 dB de mediana.
 - **Final.** Sin bucle, el corte acaba en la última muestra distinta de cero.
 - **Bucles.**
@@ -352,7 +360,8 @@ Tres órdenes no tienen nada que grabar:
     abajo).
   - El inicio se lleva a un múltiplo de 32.
   - `p3_loopchk --fix` escribe el estado del decodificador en el punto de bucle.
-- **Tamaño.** 39,0 MB, contando los ficheros en PCM. `turfmast-p1.z64` ocupa 47 MB.
+- **Tamaño.** 35,5 MB por las 441 órdenes, contando los ficheros en PCM (26,8 MB las 188 vistas en juego).
+  `turfmast-p1.z64` ocupa 44 MB.
 
 ### Bucles, medidos en la grabación (`tools/turf_loops.py`)
 
@@ -500,7 +509,7 @@ Recorrido:
 6. En otra pasada, moneda y START del jugador 2: «MATCH PLAY FINALS».
 
 Resultado:
-- Sin errores: `TF SOUND 186 commands` y ninguna orden fuera del paquete.
+- Sin errores: `TF SOUND 186 commands` y ninguna orden fuera del paquete (entonces; ver «Qué se grabó»).
 - `KOF P2 TIME` por cada 1024 pasos:
   - played 20-25, dropped 0, ignored 0;
   - `snd_update` de 0,65 ms de media y 6,4 ms de máximo.
@@ -596,7 +605,8 @@ dentro de ±0,2 dB hasta la canción siguiente (0,48 s; 0,690 frente a 0,706 del
   - la diferencia máxima es de 4-6 LSB en los 4 s, y de 2-4 LSB en los 10 ms alrededor de la costura;
   - la ganancia es 0,9997, el volumen del mezclador.
   - El descodificador del RSP, el estado del bucle y la vuelta al inicio son, por tanto, exactos.
-- 105C-105E siguen al fichero con correlación local de 0,98-0,99. Derivan los −90…+136 ppm del paso.
+- 105C-105F siguen al fichero con correlación local de 0,98-0,99. Derivan los −90…+136 ppm del paso.
+  105F, añadido con el resto de efectos, es otra nota repetida (periodo 0,5934 s).
 - Lo que el bucle no puede dar es la segunda vuelta de la grabación. Correlación de la salida, en los 200 ms tras la
   costura, con la segunda vuelta grabada: −0,05 a 0,49. Antes de la costura, con la primera vuelta: 0,98-1,00. En
   este driver cada pista hace su propio bucle (§4, punto 3; errores de tiempo en la tabla de bucles).
@@ -607,6 +617,8 @@ dentro de ±0,2 dB hasta la canción siguiente (0,48 s; 0,690 frente a 0,706 del
 - Ninguna escena después del primer golpe se compara con MAME, porque la repetición se desincroniza. Los contadores
   de la cola sí llegan hasta el paso 9216.
 - Los sonidos que se cortan o se solapan con otros, salvo los de esta repetición.
+- Los efectos en un solo lado (1071-1088): no salen en la repetición. Los lados se comprobaron en el código
+  (bandera 4 → volumen (1, 0); bandera 8 → (0, 1)), no en la salida.
 - Los casos 1 y 2 del §4 (canales robados, ticks perdidos): en las ventanas con música es donde la correlación de la
   mezcla con MAME baja (mediana 0,68).
 
@@ -656,7 +668,7 @@ dentro de ±0,2 dB hasta la canción siguiente (0,48 s; 0,690 frente a 0,706 del
      escribir en su memoria, cosas que no se hacen.
 7. **Palabra de la moneda.** Corregida: la ranura guarda F81C · 256 + F81B, como el driver (§6).
 8. **Velocidad de los bucles.** El paso del mezclador tiene 12 bits de fracción. Las canciones con bucle van a
-   −13…+17 ppm de su frecuencia y 105C-105E a −90…+136 ppm, lo que suma como mucho 0,1 ms por vuelta. Lo que no
+   −13…+6 ppm de su frecuencia y 105C-105F a −90…+136 ppm, lo que suma como mucho 0,1 ms por vuelta. Lo que no
    tiene bucle va con paso exacto.
 9. **Marcas** (punto 7, `tools/turf_marks_check.py`).
    - Respuestas de la tabla del carril A (`snd_proto.c`) frente a lo que leyó el 68000 en MAME:

@@ -191,6 +191,7 @@ static void play_pair(int ch, const tf_entry_t *e) {
       wav[w].wave.frequency = (st + 0.5f) / 4096.0f * (float)audio_get_frequency(); }
     wav64_play(&wav[w], ch);
     if (ch == CH_MUSIC) { float g = (float)(f804 >> 8) / 255.0f; mixer_ch_set_vol(ch, g, g); }   /* (a stereo pair: only its first channel takes a volume) */
+    else mixer_ch_set_vol(ch, e->flags & 8 ? 0.0f : 1.0f, e->flags & 4 ? 0.0f : 1.0f);   /* (a sound panned to one side: mono, to that side only, tools/turf_pack.py) */
     p3_sound_stats.played++;
 }
 

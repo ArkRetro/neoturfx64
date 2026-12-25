@@ -112,7 +112,12 @@ def main():
         rate = 24000 if adpcma_only else 32000   # (the nominal rate; the samples are at the DAC's, DAC_HI / DAC_LO)
         fs = DAC_LO if adpcma_only else DAC_HI
         x = load(a.cut / f'{k}.flac'); stereo = not r['lr_equal']
-        x = x if stereo else x[:, :1]
+        # a sound panned hard to one side (pan L or R only: the other side under -40 dB of it, ~2 LSB rms; 1071, 1073,
+        # 1076, 1077, 1079...): mono of that side, played to that side only (flags 4: left, 8: right)
+        if stereo:
+            rl, rr = (float(np.sqrt(np.mean(x[:, c].astype(np.float64) ** 2))) for c in (0, 1))
+            if min(rl, rr) < 0.01 * max(rl, rr): n['side'] = 'L' if rl > rr else 'R'; x = x[:, :1] if rl > rr else x[:, 1:]; stereo = False
+        x = x if stereo or x.shape[1] == 1 else x[:, :1]
         lp = loops.get(k)
         conv = [AUDIOCONV, '-o', str(w64), '--wav-compress', '1'] + ([] if stereo else ['--wav-mono'])
         if lp and not lp.get('ends'):
@@ -152,7 +157,7 @@ def main():
     for k, n in sorted(rep.items(), key=lambda kv: int(kv[0], 16)):   # (by word: turf_sound.c's binary search)
         word = int(k, 16)
         kind = {'song': 1, 'effect': 2, 'silent': 3}[n['kind']]
-        flags = (1 if 'loop_start' in n else 0) | (2 if n.get('stereo') else 0)
+        flags = (1 if 'loop_start' in n else 0) | (2 if n.get('stereo') else 0) | {'L': 4, 'R': 8}.get(n.get('side'), 0)
         prio = (n.get('prio') or [])[:4]; assert len(n.get('prio') or []) <= 4, k
         ent += struct.pack('>HBBBB4BIIf4H', word, kind, flags, n.get('group', 0), len(prio), *(prio + [0] * (4 - len(prio))),
                            n.get('busy_us', 0), n.get('samples', 0), n.get('freq', 0.0), *(n.get('stops') or [0, 0, 0, 0]))
