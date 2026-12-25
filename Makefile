@@ -930,7 +930,7 @@ $(BUILD_DIR)/$(GAME)/kof_main_p1.o: src/kof_main.c src/neo/neo_hw.h src/native/n
 # does not place. Without the file, or with another than P1_LAY_MD5's (the one the measured cartridges were linked
 # with), the build stops: P1_NOLAY=1 makes a cartridge without the order on purpose, P1_LAY_MD5= takes another layout
 P1_LAY_IN ?= $(BUILD_DIR)/native/$(GAME)_p1_layout.ld
-P1_LAY_MD5 ?= $(if $(P1_ALL),,6236496cdc54c239aa819bffced12643)
+P1_LAY_MD5 ?= $(if $(P1_ALL),,ac3dea3d601dfa1410f0d3c778f56e4a)
 P1_LAYOUT_LD := $(BUILD_DIR)/p1/p1_layout.ld
 # P3_AI_BPS=n (n != 25): libdragon's audio.c with buffers of 1/n s (tools/patch_audio.py) in place of its audio.o; P3_AI_BUFFERS of
 # them (src/audio/p3_sound.c and turf_sound.c, default 4): the AI's queue, docs/P3_SONIDO.md 8. 25: libdragon's own (1/25 s).
