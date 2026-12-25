@@ -1,0 +1,217 @@
+diff --git a/Makefile b/Makefile
+index 57fb538..c20092a 100644
+--- a/Makefile
++++ b/Makefile
+@@ -331,14 +331,19 @@ KOF_DSW ?= 0xbf
+ # rewritten only when a value changes), given to each object with -include; -MMD puts it, and replay_pads.h, into the
+ # object's .d file, so a change of KOF_REPLAY, KOF_MAX_SKIP, KOF_DSW, GAME... rebuilds exactly the objects that use it.
+ KOF_CONFIG_H := $(BUILD_DIR)/config/kof_config.h
+-KOF_CFG_DEFS = $(GAME_DEFS) $(NAT_LIVE) $(if $(KOF_SOUND_EXACT),-DKOF_SOUND_EXACT) $(if $(KOF_FM_RSP),-DKOF_FM_RSP) $(if $(KOF_FM_CHECK),-DKOF_FM_CHECK) $(if $(KOF_DEBUG_ON),-DKOF_DEBUG_ON) $(if $(KOF_FULL_RATE),-DKOF_FULL_RATE) $(if $(KOF_MAX_SKIP),-DKOF_MAX_SKIP=$(KOF_MAX_SKIP)) $(if $(KOF_BENCH_AUTO),-DKOF_BENCH_AUTO=$(KOF_BENCH_AUTO)) $(if $(KOF_BENCH_FRAMES),-DKOF_BENCH_FRAMES=$(KOF_BENCH_FRAMES)) $(if $(KOF_PROF),-DKOF_PROF=$(KOF_PROF)) $(if $(KOF_PROF_LATE_US),-DKOF_PROF_LATE_US=$(KOF_PROF_LATE_US)u) $(if $(KOF_SLOW_US),-DKOF_SLOW_US=$(KOF_SLOW_US)u -DKOF_SLOW_DETAIL) $(if $(KOF_NO_PREFETCH),-DKOF_NO_PREFETCH) $(if $(KOF_RSP_MEASURE),-DKOF_RSP_MEASURE) $(if $(KOF_SND_RSP_MEASURE),-DKOF_SND_RSP_MEASURE) $(if $(KOF_CHECK_SKIP),-DKOF_CHECK_SKIP=$(KOF_CHECK_SKIP)) $(if $(NHW_PAGE_SIM),-DNHW_PAGE_SIM) $(if $(NHW_WSTAT),-DNHW_WSTAT) $(if $(KOF_COLOUR_STAT),-DKOF_COLOUR_STAT) $(if $(KOF_COLOUR_VERIFY),-DKOF_COLOUR_VERIFY)$(if $(KOF_COLOUR_PASS_IDS), -DCOLOUR_PASS_IDS=$(KOF_COLOUR_PASS_IDS)) $(if $(KOF_LIVE_STAT),-DKOF_LIVE_STAT) $(if $(KOF_PIC_CRC_ALL),-DKOF_PIC_CRC_ALL) $(if $(KOF_WAITSTAT),-DKOF_WAITSTAT) $(if $(KOF_FRAME_LOG),-DKOF_FRAME_LOG) $(if $(KOF_REPLAY),-DKOF_REPLAY) $(if $(KOF_REPLAY_HASH),-DKOF_REPLAY_HASH) $(if $(KOF_REPLAY_SAVE),-DKOF_REPLAY_SAVE) $(if $(KOF_PAD_LOG_MAX),-DKOF_PAD_LOG_MAX=$(KOF_PAD_LOG_MAX)) $(if $(KOF_COLOUR_ID_BASE),-DKOF_COLOUR_ID_BASE=$(KOF_COLOUR_ID_BASE)) $(if $(KOF_AUDIO_TRACE),-DKOF_AUDIO_TRACE) $(if $(KOF_DIAG),-DKOF_DIAG '-DKOF_GIT="$(KOF_GIT)"') -DKOF_DSW=$(KOF_DSW) $(if $(KOF_SLOW_US),-DNHW_FS_PROF) $(if $(KOF_END_FRAME),-DKOF_END_FRAME=$(KOF_END_FRAME)u) $(if $(KOF_BOOTSTAGE),-DKOF_BOOTSTAGE) $(if $(KOF_HALT_AT),-DKOF_HALT_AT=$(KOF_HALT_AT)) $(if $(KOF_HALT_RDP),-DKOF_HALT_RDP) $(if $(KOF_NO_AICLOCK),-DKOF_NO_AICLOCK) $(KOF_DIAG_NO)
++# KOF_REPLAY_ROM=1 (with KOF_REPLAY): the replay table in the romfs (replay.bin, tools/replay_pads.py REPLAY_BIN), not in RAM
++# KOF_BENCH_WIN=A:B:C:D... (with KOF_REPLAY): per window frame times on the screen at the end (src/kof_main.c bench_win_frame)
++# KOF_BENCH_DRAW=A:B:C:D... (measurement, with KOF_REPLAY; tools/pul_bench.sh): pictures only in the frames A-B, C-D...
++# (src/kof_main.c pace), to reach a replay's windows sooner in ares
++KOF_COMMA := ,
++KOF_CFG_DEFS = $(GAME_DEFS) $(NAT_LIVE) $(if $(KOF_SOUND_EXACT),-DKOF_SOUND_EXACT) $(if $(KOF_FM_RSP),-DKOF_FM_RSP) $(if $(KOF_FM_CHECK),-DKOF_FM_CHECK) $(if $(KOF_DEBUG_ON),-DKOF_DEBUG_ON) $(if $(KOF_FULL_RATE),-DKOF_FULL_RATE) $(if $(KOF_MAX_SKIP),-DKOF_MAX_SKIP=$(KOF_MAX_SKIP)) $(if $(KOF_BENCH_AUTO),-DKOF_BENCH_AUTO=$(KOF_BENCH_AUTO)) $(if $(KOF_BENCH_FRAMES),-DKOF_BENCH_FRAMES=$(KOF_BENCH_FRAMES)) $(if $(KOF_PROF),-DKOF_PROF=$(KOF_PROF)) $(if $(KOF_PROF_LATE_US),-DKOF_PROF_LATE_US=$(KOF_PROF_LATE_US)u) $(if $(KOF_SLOW_US),-DKOF_SLOW_US=$(KOF_SLOW_US)u -DKOF_SLOW_DETAIL) $(if $(KOF_NO_PREFETCH),-DKOF_NO_PREFETCH) $(if $(KOF_RSP_MEASURE),-DKOF_RSP_MEASURE) $(if $(KOF_SND_RSP_MEASURE),-DKOF_SND_RSP_MEASURE) $(if $(KOF_CHECK_SKIP),-DKOF_CHECK_SKIP=$(KOF_CHECK_SKIP)) $(if $(NHW_PAGE_SIM),-DNHW_PAGE_SIM) $(if $(NHW_WSTAT),-DNHW_WSTAT) $(if $(KOF_COLOUR_STAT),-DKOF_COLOUR_STAT) $(if $(KOF_COLOUR_VERIFY),-DKOF_COLOUR_VERIFY)$(if $(KOF_COLOUR_PASS_IDS), -DCOLOUR_PASS_IDS=$(KOF_COLOUR_PASS_IDS)) $(if $(KOF_LIVE_STAT),-DKOF_LIVE_STAT) $(if $(KOF_PIC_CRC_ALL),-DKOF_PIC_CRC_ALL) $(if $(KOF_WAITSTAT),-DKOF_WAITSTAT) $(if $(KOF_FRAME_LOG),-DKOF_FRAME_LOG) $(if $(KOF_BENCH_DRAW),-DKOF_BENCH_DRAW=$(subst :,$(KOF_COMMA),$(KOF_BENCH_DRAW))) $(if $(KOF_BENCH_WIN),-DKOF_BENCH_WIN=$(subst :,$(KOF_COMMA),$(KOF_BENCH_WIN)) '-DKOF_GIT_ID="$(shell git rev-parse --short=7 HEAD)$(shell git diff --quiet HEAD -- src tools Makefile || echo -dirty)"') $(if $(KOF_REPLAY),-DKOF_REPLAY) $(if $(KOF_REPLAY_HASH),-DKOF_REPLAY_HASH) $(if $(KOF_REPLAY_SAVE),-DKOF_REPLAY_SAVE) $(if $(KOF_PAD_LOG_MAX),-DKOF_PAD_LOG_MAX=$(KOF_PAD_LOG_MAX)) $(if $(KOF_COLOUR_ID_BASE),-DKOF_COLOUR_ID_BASE=$(KOF_COLOUR_ID_BASE)) $(if $(KOF_AUDIO_TRACE),-DKOF_AUDIO_TRACE) $(if $(KOF_DIAG),-DKOF_DIAG '-DKOF_GIT="$(KOF_GIT)"') -DKOF_DSW=$(KOF_DSW) $(if $(KOF_SLOW_US),-DNHW_FS_PROF) $(if $(KOF_END_FRAME),-DKOF_END_FRAME=$(KOF_END_FRAME)u) $(if $(KOF_BOOTSTAGE),-DKOF_BOOTSTAGE) $(if $(KOF_HALT_AT),-DKOF_HALT_AT=$(KOF_HALT_AT)) $(if $(KOF_HALT_RDP),-DKOF_HALT_RDP) $(if $(KOF_NO_AICLOCK),-DKOF_NO_AICLOCK) $(KOF_DIAG_NO)
+ KOF_MAIN_FLAGS = -MMD -include $(KOF_CONFIG_H) $(if $(KOF_REPLAY),-I$(BUILD_DIR)/kof98) -I$(BUILD_DIR)/cpu -Isrc -Itools/recomp
+ # make KOF_REPLAY=ares.log: the native ROM takes that playtest's inputs (its KOF PAD lines) at their frames
+ # (tools/replay_pads.py), with KOF_REPLAY_HASH=1 a hash of the 68000's RAM every 600 frames; make KOF_PAD_LOG_MAX=n: the playtest logs its first n input changes (400), all of
+ # them for a replay; make KOF_COLOUR_STAT=1: why pictures go to the CPU colour pass (colour.h colour_stat);
+ # make KOF_COLOUR_ID_BASE=213 (checks): the colour ids from 213, so that the pictures use the RSP table's end
+ ifneq ($(KOF_REPLAY),)
+-KOF_REPLAY_ERR := $(shell mkdir -p $(BUILD_DIR)/kof98; python3 tools/replay_pads.py $(KOF_REPLAY) $(BUILD_DIR)/kof98/replay_pads.h >&2 || echo failed)
++KOF_REPLAY_ERR := $(shell mkdir -p $(BUILD_DIR)/kof98; $(if $(KOF_REPLAY_ROM),REPLAY_BIN=$(BUILD_DIR)/$(GAME)/romfs/replay.bin) python3 tools/replay_pads.py $(KOF_REPLAY) $(BUILD_DIR)/kof98/replay_pads.h >&2 || echo failed)
+ ifneq ($(KOF_REPLAY_ERR),)
+ $(error tools/replay_pads.py $(KOF_REPLAY) failed: the replay table would be an older one)
+ endif
+diff --git a/src/kof_main.c b/src/kof_main.c
+index 2858a68..aec5a42 100644
+--- a/src/kof_main.c
++++ b/src/kof_main.c
+@@ -291,8 +291,28 @@ static const uint8_t *seq_next(seq_t *q, int n) {
+ static seq_t ext_q, irq_q;
+ static uint16_t ext_w; static uint32_t ext_left;
+ static neo_inputs_t pads;
++#ifdef KOF_BENCH_DRAW
++/* make KOF_BENCH_DRAW=A:B:C:D... (tools/pul_bench.sh): whether frame f (KOF FT's numbering) is in a window */
++static uint64_t frames_done;   /* (tentative: defined with the frame counter below) */
++static bool bench_drawn(uint32_t f) {
++    static const uint32_t dw[] = {KOF_BENCH_DRAW};
++    for (unsigned k = 0; k + 1 < sizeof dw / sizeof dw[0]; k += 2) if (f >= dw[k] && f <= dw[k + 1]) return true;
++    return false;
++}
++#endif
+ #if defined KOF_NATIVE && defined KOF_REPLAY && !defined KOF_CHECK
+ #include "replay_pads.h"   /* tools/replay_pads.py */
++#ifdef REPLAY_PADS_ROM   /* make KOF_REPLAY_ROM=1: the entries in rom:/replay.bin, one PI read each */
++static uint32_t replay_rom;
++static uint32_t replay_entry(int i) {
++    if (!replay_rom && !(replay_rom = dfs_rom_addr("replay.bin"))) fail("no replay.bin", 0);
++    return io_read(replay_rom + 4u * (uint32_t)i);
++}
++#define REPLAY_N REPLAY_PADS_N
++#else
++#define replay_entry(i) replay_pads[i]
++#define REPLAY_N (int)(sizeof replay_pads / sizeof replay_pads[0])
++#endif
+ #endif
+ static int ext_done;
+ /* The DIP switches, as the 68000 reads them at 0x300001 (active low; neo_hw.c and nhw.c compose the port from the
+@@ -401,13 +421,19 @@ static void read_pads(void) {
+ #if defined KOF_NATIVE && defined KOF_REPLAY && !defined KOF_CHECK
+     /* make KOF_REPLAY=ares.log: that playtest's inputs at the frames its KOF PAD lines name, not the pad's */
+     { static int ri; static uint32_t cur, rf;   /* rf: the frame of the last entry taken (tools/replay_pads.py) */
+-      while (ri < (int)(sizeof replay_pads / sizeof replay_pads[0]) && rf + (replay_pads[ri] & 255u) <= NEO.frame_no) {
+-          rf += replay_pads[ri] & 255u; cur = replay_pads[ri++] >> 8;
++      static uint32_t nx; static bool nv;           /* the next entry, read once (KOF_REPLAY_ROM: one PI read) */
++      for (;;) {
++          if (!nv) { if (ri >= REPLAY_N) break; nx = replay_entry(ri); nv = true; }
++          if (rf + (nx & 255u) > NEO.frame_no) break;
++          rf += nx & 255u; cur = nx >> 8; ri++; nv = false;
+       }
+       pads.joy[0] = (uint8_t)cur; pads.joy[1] = (uint8_t)(cur >> 8); pads.start = (uint8_t)(cur >> 16 & 15); pads.coin = (uint8_t)(cur >> 20 & 15);
+ #ifdef KOF_REPLAY_HASH   /* make KOF_REPLAY_HASH=1: every 600 frames a hash of the 68000's work RAM (two replays must
+                          * give the same lines; ~9.5 ms in its frame, so not in the replays that measure the speed) */
+       static uint64_t hf;
++#ifdef KOF_BENCH_DRAW
++      if (bench_drawn((uint32_t)frames_done + 1) || bench_drawn((uint32_t)frames_done + 2)) hf = NEO.frame_no;   /* (not in a measured frame) */
++#endif
+       if (NEO.frame_no % 600 == 0 && NEO.frame_no != hf) {
+           hf = NEO.frame_no; uint32_t h = 2166136261u;
+           for (unsigned i = 0; i < sizeof NEO.ram; i++) h = (h ^ NEO.ram[i]) * 16777619u;
+@@ -1278,6 +1304,9 @@ uint32_t pace_over;   /* frames longer than 16 896 us since power-on (the diagno
+ static uint32_t win_steps, win_multi, win_dist[KOF_MAX_SKIP + 1], win_t0;
+ /* the same for the DEBUG overlay's times (every 30 frames) and for the bench mode (since it started) */
+ static uint32_t ov_steps, ov_dist[KOF_MAX_SKIP + 1], ov_t0, bn_steps, bn_dist[KOF_MAX_SKIP + 1], bn_t0;
++#ifdef KOF_BENCH_WIN
++static void bench_win_frame(uint32_t f, uint32_t us);   /* (below perf_frame) */
++#endif
+ static bool pace(uint32_t now) {
+     if (!pace_started) {
+         pace_started = true; pace_frame_ticks = (uint32_t)((uint64_t)TICKS_PER_SECOND * 384 * 264 / 6000000);
+@@ -1296,6 +1325,13 @@ static bool pace(uint32_t now) {
+     bool skip = pace_run < KOF_CHECK_SKIP;
+ #else
+     bool skip = PACE_SKIP && pace_debt > 0 && pace_run < KOF_MAX_SKIP;
++#endif
++#ifdef KOF_BENCH_DRAW
++    /* make KOF_BENCH_DRAW=A:B:C:D... (measurement only, with KOF_REPLAY; tools/pul_bench.sh): the pictures of the
++     * frames outside A-B, C-D... are skipped (video_skip), so ares reaches a replay's windows sooner; the logic,
++     * the sound and the pads run as in every build. The windows are the KOF FT frame numbers (frames_done + 1 is
++     * the frame being finished); the skipped frames do not count in the skip distribution. */
++    if (!bench_drawn((uint32_t)frames_done + 1)) { win_steps++; ov_steps++; bn_steps++; return true; }
+ #endif
+     if (skip) pace_run++; else { win_dist[pace_run]++; ov_dist[pace_run]++; bn_dist[pace_run]++; pace_run = 0; }
+     win_steps++; win_multi += skip; ov_steps++; bn_steps++;
+@@ -2208,6 +2244,9 @@ static void frame_cb(neo_hw_t *hw) {
+      * sound feed of the picture built in this call (the next interval holds them) */
+     debugf("KOF FT %llu %lu %lu %lu %lu %lu %lu %lu\n", (unsigned long long)frames_done, FL_LAST(S_FRAME), FL_LAST(S_CPU),
+            (unsigned long)fl_z80, FL_LAST(S_NHW), FL_LAST(S_VIDEO), FL_LAST(S_WAIT), FL_LAST(S_AUDIO));
++#endif
++#ifdef KOF_BENCH_WIN
++    bench_win_frame((uint32_t)frames_done, (uint32_t)stat_v[S_FRAME][(stat_n[S_FRAME] - 1) % NSTAT]);
+ #endif
+     perf_frame(now);
+ #ifndef KOF_NATIVE
+@@ -2290,6 +2329,72 @@ static int perf_lines(char l[6][64], void (*get)(int, unsigned *, unsigned *), c
+ }
+ static void get30(int s, unsigned *med, unsigned *max) { stat_get(s, s == S_RSP ? 4 : 30, med, max); }
+ static void screen_lines(const char *const *l, int n);
++#ifdef KOF_BENCH_WIN
++/* make KOF_BENCH_WIN=A:B:C:D... (the bench cartridge for the console, tools/pul_bench_hw.sh; with KOF_REPLAY): the
++ * interval of every frame (the KOF FT figure, frames_done's numbering: MAME's frame) in the windows A-B, C-D... and
++ * in all frames from 3900 on (100 us bins). After the last window's end: per window the mean, p50, p95, p99 (nearest
++ * rank) and worst in ms, the frames over the Neo Geo's 16 896 us, and the worst frames' numbers, as KOF BENCHWIN
++ * lines and on the screen, which then stays. Nothing else of the build changes. */
++static const uint32_t bw_lim[] = {KOF_BENCH_WIN};
++#define BW_N (sizeof bw_lim / sizeof bw_lim[0] / 2)
++static uint32_t *bw_t, bw_off[BW_N + 1];
++static uint32_t ba_hist[BENCH_BINS], ba_n, ba_over, ba_max, ba_maxf; static uint64_t ba_sum;
++static int cmp_u32(const void *a, const void *b);
++static void bw_ms(char *o, size_t n, uint32_t us) { if (us > 999999) us = 999999; snprintf(o, n, "%2lu.%lu", (unsigned long)(us / 1000), (unsigned long)(us % 1000 / 100)); }
++static void bench_win_frame(uint32_t f, uint32_t us) {
++    static bool done;
++    if (done) return;
++    if (!bw_t) {
++        for (unsigned k = 0; k < BW_N; k++) bw_off[k + 1] = bw_off[k] + bw_lim[2 * k + 1] - bw_lim[2 * k] + 1;
++        bw_t = malloc(bw_off[BW_N] * sizeof *bw_t); assert(bw_t); memset(bw_t, 0, bw_off[BW_N] * sizeof *bw_t);
++    }
++    if (f >= 3900) { ba_hist[us / 100 < BENCH_BINS ? us / 100 : BENCH_BINS - 1]++; ba_n++; ba_sum += us; ba_over += us > 16896;
++                     if (us > ba_max) { ba_max = us; ba_maxf = f; } }
++    for (unsigned k = 0; k < BW_N; k++) if (f >= bw_lim[2 * k] && f <= bw_lim[2 * k + 1]) bw_t[bw_off[k] + f - bw_lim[2 * k]] = us ? us : 1;
++    if (f != bw_lim[2 * BW_N - 1]) return;
++    done = true;
++    static char ln[BW_N + 8][96]; const char *lp[BW_N + 8]; int n = 0;
++    snprintf(ln[n++], 96, "BENCH %s frame ms", KOF_GIT_ID);
++    snprintf(ln[n++], 96, "from   mean  p50  p95  p99  max over");
++    char wf[BW_N][16];
++    for (unsigned k = 0; k < BW_N; k++) {
++        uint32_t c = 0, *v = bw_t + bw_off[k], m = bw_off[k + 1] - bw_off[k], over = 0, wi = 0; uint64_t sum = 0;
++        static uint32_t tmp[4096];
++        for (uint32_t i = 0; i < m && c < 4096; i++) if (v[i]) { tmp[c++] = v[i]; sum += v[i]; over += v[i] > 16896; if (v[i] > v[wi]) wi = i; }
++        if (!c) { snprintf(ln[n++], 96, "%6lu no frames", (unsigned long)bw_lim[2 * k]); continue; }
++        uint32_t wmax = v[wi];
++        qsort(tmp, c, sizeof tmp[0], cmp_u32);
++        #define BW_P(p) tmp[((p) * c + 99) / 100 - 1]
++        char a[5][16]; bw_ms(a[0], 16, (uint32_t)(sum / c)); bw_ms(a[1], 16, BW_P(50)); bw_ms(a[2], 16, BW_P(95)); bw_ms(a[3], 16, BW_P(99)); bw_ms(a[4], 16, wmax);
++        #undef BW_P
++        snprintf(ln[n++], 96, "%6lu %s %s %s %s %s %3lu", (unsigned long)bw_lim[2 * k], a[0], a[1], a[2], a[3], a[4], (unsigned long)over);
++        snprintf(wf[k], 16, "%lu", (unsigned long)(bw_lim[2 * k] + wi));
++        debugf("KOF BENCHWIN %lu-%lu frames=%lu mean=%lu p50=%lu p95=%lu p99=%lu max=%lu at=%s over=%lu\n", (unsigned long)bw_lim[2 * k],
++               (unsigned long)bw_lim[2 * k + 1], (unsigned long)c, (unsigned long)(sum / c), (unsigned long)tmp[(50 * c + 99) / 100 - 1],
++               (unsigned long)tmp[(95 * c + 99) / 100 - 1], (unsigned long)tmp[(99 * c + 99) / 100 - 1], (unsigned long)wmax, wf[k], (unsigned long)over);
++    }
++    { uint32_t q[3] = {0}, acc = 0; const uint32_t pp[3] = {50, 95, 99};   /* all frames from 3900: 100 us bins (lower end) */
++      for (int j = 0; j < 3; j++) { acc = 0; for (int b = 0; b < BENCH_BINS; b++) { acc += ba_hist[b]; if ((uint64_t)acc * 100 >= (uint64_t)pp[j] * ba_n) { q[j] = (uint32_t)b * 100; break; } } }
++      char a[5][16]; bw_ms(a[0], 16, ba_n ? (uint32_t)(ba_sum / ba_n) : 0); bw_ms(a[1], 16, q[0]); bw_ms(a[2], 16, q[1]); bw_ms(a[3], 16, q[2]); bw_ms(a[4], 16, ba_max);
++      snprintf(ln[n++], 96, "  all %s %s %s %s %s", a[0], a[1], a[2], a[3], a[4]);
++      snprintf(ln[n++], 96, "all: %lu frames, %lu over, worst %lu", (unsigned long)ba_n, (unsigned long)ba_over, (unsigned long)ba_maxf);
++      debugf("KOF BENCHWIN all from=3900 frames=%lu mean=%lu p50>=%lu p95>=%lu p99>=%lu max=%lu at=%lu over=%lu\n", (unsigned long)ba_n,
++             (unsigned long)(ba_n ? ba_sum / ba_n : 0), (unsigned long)q[0], (unsigned long)q[1], (unsigned long)q[2], (unsigned long)ba_max,
++             (unsigned long)ba_maxf, (unsigned long)ba_over); }
++    { int o = snprintf(ln[n], 96, "worst:"); for (unsigned k = 0; k < BW_N; k++) {
++          if (o + (int)strlen(wf[k]) + 1 >= 40) { n++; o = snprintf(ln[n], 96, "      "); }
++          o += snprintf(ln[n] + o, 96 - (size_t)o, " %s", wf[k]); }
++      n++; }
++    for (int i = 0; i < n; i++) { lp[i] = ln[i]; debugf("KOF BENCHSCR %s\n", ln[i]); }
++    late_poll(true, NULL);
++    if (prev.live) { if (prev.sync) rspq_syncpoint_wait(prev.sp); display_show(prev.disp); prev.live = false; }
++    rspq_wait();
++    surface_t *d = display_get(); graphics_fill_screen(d, 0); graphics_set_color(0xffffffffu, 0);
++    for (int i = 0; i < n; i++) graphics_draw_text(d, 8, 8 + 10 * i, lp[i]);
++    display_show(d);
++    for (;;) {}
++}
++#endif
+ static void perf_frame(uint32_t now) {
+     /* the bench: armed by L+R held in the first 60 frames, then counted while nothing is pressed */
+     joypad_buttons_t jb = joypad_get_buttons(JOYPAD_PORT_1);
+diff --git a/tools/replay_pads.py b/tools/replay_pads.py
+index b9b8d23..26bf3f8 100755
+--- a/tools/replay_pads.py
++++ b/tools/replay_pads.py
+@@ -12,7 +12,7 @@ to frame 0, from the cycle 202752, which changes nothing if the capture reads no
+ chain_vsall the first read, of 0x300001, is at cycle 7 736 262). The last state stays after the capture's end.
+ REPLAY_DSW: the run's DIP switches (a playtest's KOF DSW line, else 0xff; a capture's reads of 0x300001).
+ Usage: replay_pads.py ARES_LOG|INPUTS_TXT OUT_H (OUT_H is rewritten only if it changes)"""
+-import re, sys
++import os, re, sys
+ from pathlib import Path
+ JOY = ['Up', 'Down', 'Left', 'Right', 'A', 'B', 'C', 'D']
+ def capture_rows(text):
+@@ -78,7 +78,14 @@ out = (f'/* tools/replay_pads.py {Path(sys.argv[1]).name}: {len(rows)} changes,
+        '/* each entry: the frames since the last one (low 8 bits; a longer gap as entries of the same value) and the\n'
+        ' * inputs from that frame on (the high 24 bits): 4 bytes an entry, so the long captures (maxload) leave the\n'
+        ' * sprite cache its memory */\n'
+-       'static const uint32_t replay_pads[] = {\n' + ''.join(f'    0x{e:08x}u,\n' for e in packed) + '};\n')
++       + (f'#define REPLAY_PADS_ROM 1\n#define REPLAY_PADS_N {len(packed)}\n/* (the entries in rom:/replay.bin, big-endian: REPLAY_BIN) */\n'
++          if os.environ.get('REPLAY_BIN') else
++          'static const uint32_t replay_pads[] = {\n' + ''.join(f'    0x{e:08x}u,\n' for e in packed) + '};\n'))
++# REPLAY_BIN=FILE (make KOF_REPLAY_ROM=1, a whole game's table, more than the RAM can spare): the entries in FILE, which
++# goes in the cartridge's romfs, read with io_read (src/kof_main.c replay_entry)
++if os.environ.get('REPLAY_BIN'):
++    b = Path(os.environ['REPLAY_BIN']); data = b''.join(e.to_bytes(4, 'big') for e in packed)
++    if not b.exists() or b.read_bytes() != data: b.write_bytes(data)
+ o = Path(sys.argv[2])
+ if not o.exists() or o.read_text() != out: o.write_text(out)
+ print(f'{o}: {len(rows)} changes, frames {rows[0][0]}-{rows[-1][0]}, DIP switches 0x{dsw:02x}')

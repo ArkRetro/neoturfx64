@@ -1,0 +1,13 @@
+build/
+filesystem/
+romfs/
+downloads/
+*.z64
+*.zip
+*.z01
+__pycache__/
+# ROM-derived data never goes in git (CLAUDE.md)
+romfs-cpu/
+# ares saves next to the cartridge
+/*.flash
+/*.pak

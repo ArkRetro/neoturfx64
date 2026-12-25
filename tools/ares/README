@@ -1,0 +1,9 @@
+Parches de desarrollo sobre ares 146 (build/ares-rsp/src, fuera de git).
+
+state-save-load.patch: estados guardados en la línea de órdenes, para mediciones largas en tramos de menos de 1 h:
+  ARES_STATE_LOAD=FICHERO          carga ese estado antes del primer fotograma
+  ARES_STATE_SAVE=PREFIJO          con ARES_STATE_SAVE_RUNS=N1,N2,...: el estado tras la N-ésima llamada a run()
+                                   (un campo de VI) del proceso, en PREFIJO.N
+Un estado vale solo para la misma ROM (incluye la RDRAM con su código). Comprobado: tras cargar un estado guardado a
+las 900 llamadas, las líneas KOF LIVE de la réplica de chain_play_s1 son idénticas a las de la ejecución sin cortar.
+Aplicar: cd build/ares-rsp/src && patch -p1 < ../../../tools/ares/state-save-load.patch; ninja -C ../bld

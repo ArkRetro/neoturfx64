@@ -1,0 +1,14 @@
+bios.bin
+fix.blk
+m1.bin
+m1far.bin
+neogeo-jingle.wav64
+neogeo-logo.mesh
+novl.bin
+p.blk
+palette_lut.bin
+sm1.bin
+sprites.blk
+sram0.bin
+vrom.bin
+zoomy.bin

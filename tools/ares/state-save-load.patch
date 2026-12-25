@@ -1,0 +1,32 @@
+--- a/desktop-ui/program/program.cpp	2026-11-27 07:05:27.241534829 +0000
++++ b/desktop-ui/program/program.cpp	2026-12-18 17:38:40.598058885 +0000
+@@ -84,7 +84,29 @@
+ 
+     program.requestFrameAdvance = false;
+     if(!runAhead || fastForwarding || rewinding) {
++      //ARES_STATE_LOAD=FILE: that state before the first frame; ARES_STATE_SAVE=FILE and ARES_STATE_SAVE_RUNS=N (a
++      //list "N1,N2,..."): the state after the N-th run() of this process into FILE.N (development tool)
++      static int stRuns = -1; static vector<u64> stAt; static const char* stSave = nullptr;
++      if(stRuns < 0) {
++        stRuns = 0;
++        if(auto l = getenv("ARES_STATE_LOAD")) {
++          auto memory = file::read(l);
++          serializer s{memory.data(), (u32)memory.size()};
++          bool ok = memory.size() && emulator->root->unserialize(s);
++          fprintf(stderr, "ARES STATE load %s %s\n", l, ok ? "ok" : "FAILED");
++        }
++        stSave = getenv("ARES_STATE_SAVE");
++        if(auto r = getenv("ARES_STATE_SAVE_RUNS")) for(auto& p : string{r}.split(",")) stAt.append(p.natural());
++      }
+       emulator->root->run();
++      stRuns++;
++      if(stSave) for(auto a : stAt) if(a == (u64)stRuns) {
++        if(auto s = emulator->root->serialize()) {
++          string f{stSave, ".", stRuns};
++          bool ok = file::write(f, {s.data(), s.size()});
++          fprintf(stderr, "ARES STATE save %s %s\n", (const char*)f, ok ? "ok" : "FAILED");
++        }
++      }
+     } else {
+       ares::setRunAhead(true);
+       emulator->root->run();

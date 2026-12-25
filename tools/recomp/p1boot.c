@@ -1,0 +1,248 @@
+/* P2 (docs/P1_SIN_MAQUINA.md): the timeless logic (src/native/p1hw.c, native code of NATIVE_NOTIME=1) from the
+ * 68000's power-on, the controls of a MAME inputs.txt by VBlank (VBlank n: the inputs of MAME frame n), no table of
+ * the exact run. For finding what the boot and the attract wait on without time.
+ *   p1boot IMAGE BIOS INPUTS STEPS [OUT]   (OUT: per VBlank "P1R" records as p1host's, for tools/p1cmp.py)
+ * P1_STATE=FILE P1_IN=FILE: from that state with the N64 cartridge's table of reads (p1host P1_INTAB; INPUTS unused),
+ * as src/native/p1_n64.c; P1_VID=FILE: per VBlank (at IRQ1's entry, the step done) "step fnv" of the VRAM below
+ * 0x8600 and the palette bank shown, and P1_VDUMP=a,b,..: those VBlanks' video state into FILE.N (vram 0x8800 words,
+ * the shown palette bank 0x1000 words, latch, aa counter, aa disabled; little-endian)
+ * P1_SAVE=N:FILE:TABLE: a window for the measurement cartridge from the power-on run: the machine at VBlank N into FILE
+ * and each read of the controls from it on into TABLE (p1host P1_INTAB's records): P1_STATE and P1_IN of a later run
+ * P1_LSPC=ZOOMY (000-lo, zoomy.bin): each VBlank's picture through src/lspc.c's one-pass sprite path, its general one
+ * (the same runs and jobs in the same order) and line by line (MAME's order; the same rectangles); a difference stops
+ * env P1_DSW (hex, MAME's DSW), P1_TRACE=1: a line per VBlank (step, PC of the wait, 0x101008) */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "m68k_rt.h"
+#include "neo/neo_hw.h"
+#include "native/p1hw.h"
+#include "lspc.h"
+#include "neo/upd4990a.h"
+#include "audio/snd_proto.h"
+void nat_run(uint32_t pc);
+static uint8_t __attribute__((aligned(4096))) rom[0x600000], bios[0x20000];
+typedef struct { uint64_t at; uint8_t *p, bit, val; } inev_t;
+static inev_t inev[200000]; static int ninev, pinev;
+static uint32_t nsteps; static FILE *out; static int trace;
+static size_t load(const char *path, uint8_t *b, size_t max, int swap) {
+    FILE *f = fopen(path, "rb"); if (!f) { perror(path); exit(2); }
+    size_t n = fread(b, 1, max, f);
+    if (fgetc(f) != EOF) { fprintf(stderr, "%s: longer than %zu bytes\n", path, max); exit(2); }
+    fclose(f);
+    if (swap) for (size_t i = 0; i + 1 < n; i += 2) { uint8_t t = b[i]; b[i] = b[i + 1]; b[i + 1] = t; }
+    return n;
+}
+static void read_inputs(const char *path) {
+    FILE *f = fopen(path, "r"); if (!f) { perror(path); exit(2); }
+    char line[256];
+    while (fgets(line, sizeof line, f) && ninev < (int)(sizeof inev / sizeof inev[0])) {
+        int fr = atoi(line), val = line[strlen(line) - 2] == '1';
+        static const char *joy[8] = {"Up","Down","Left","Right","A","B","C","D"};
+        inev_t e = {(uint64_t)fr, 0, 0, (uint8_t)val};
+        if (strstr(line, "Coin 1 ")) { e.p = &p1_in.coin; e.bit = 0; }
+        else if (strstr(line, "Coin 2 ")) { e.p = &p1_in.coin; e.bit = 1; }
+        else if (strstr(line, "1 Player Start")) { e.p = &p1_in.start; e.bit = 0; }
+        else if (strstr(line, "2 Players Start")) { e.p = &p1_in.start; e.bit = 1; }
+        else if (strstr(line, ":TEST Service Mode ")) { e.p = &p1_in.test; e.bit = 0; }
+        else if (strstr(line, ":JOY1 P1 Z ")) { e.p = &p1_in.autoz; e.bit = 0; }   /* (the N64 pad's Z: p1hw.c's autofire) */
+        else if (strstr(line, ":JOY2 P2 Z ")) { e.p = &p1_in.autoz; e.bit = 1; }
+        else if (strstr(line, "Service 1 ")) { e.p = &p1_in.service; e.bit = 0; }
+        else for (int pl = 0; pl < 2; pl++) for (int b = 0; b < 8; b++) {
+            char k[32]; snprintf(k, sizeof k, ":JOY%d P%d %s ", pl + 1, pl + 1, joy[b]);
+            if (strstr(line, k)) { e.p = &p1_in.joy[pl]; e.bit = (uint8_t)b; }
+        }
+        if (!e.p) continue;
+        inev[ninev++] = e;
+    }
+    fclose(f);
+}
+static FILE *intab, *vid; static char *vdump; static const char *vdpath;
+static void on_port(uint32_t pc) {
+    uint8_t b[12];
+    if (fread(b, 1, 12, intab) != 12) { fprintf(stderr, "p1boot: the table's end at %06X\n", pc); exit(0); }
+    uint32_t tpc = (uint32_t)b[0] << 16 | b[1] << 8 | b[2];
+    if (tpc != pc) { fprintf(stderr, "p1boot: read at %06X, the table's at %06X\n", pc, tpc); exit(1); }
+    p1_reply = b[3]; p1_in.joy[0] = b[4]; p1_in.joy[1] = b[5]; p1_in.dsw = b[6]; p1_in.start = b[7];
+    p1_in.coin = b[8]; p1_in.service = b[9]; p1_in.test = b[10];
+}
+static uint32_t save_n; static char save_st[512], save_in[512]; static FILE *savef;
+static void rec_port(uint32_t pc) {
+    if (!savef) return;
+    uint8_t b[12] = {(uint8_t)(pc >> 16), (uint8_t)(pc >> 8), (uint8_t)pc, sndp_reply(), p1_in.joy[0], p1_in.joy[1], p1_in.dsw, p1_in.start, p1_in.coin, p1_in.service, p1_in.test, 0};
+    fwrite(b, 1, 12, savef);
+}
+static void video(uint32_t j) {
+    const uint16_t *pal = NEO.pal + ((NEO.latch & 0x80) ? 0x1000 : 0);
+    if (vid) {
+        uint32_t h = 2166136261u;
+        for (int i = 0; i < 0x8600; i++) { h = (h ^ (NEO.vram[i] & 0xff)) * 16777619u; h = (h ^ (NEO.vram[i] >> 8)) * 16777619u; }
+        for (int i = 0; i < 0x1000; i++) { h = (h ^ (pal[i] & 0xff)) * 16777619u; h = (h ^ (pal[i] >> 8)) * 16777619u; }
+        fprintf(vid, "%u %u %08x\n", j, (unsigned)(NEO.ram[0x1008] << 8 | NEO.ram[0x1009]), h);
+    }
+    if (vdump) {
+        char k[16]; snprintf(k, sizeof k, ",%u,", j);
+        if (strstr(vdump, k)) {
+            char path[512]; snprintf(path, sizeof path, "%s.%u", vdpath, j);
+            FILE *f = fopen(path, "wb"); fwrite(NEO.vram, 2, 0x8800, f); fwrite(pal, 2, 0x1000, f);
+            uint8_t r[3] = {NEO.latch, NEO.aa_counter, NEO.aa_disabled}; fwrite(r, 1, 3, f); fclose(f);
+        }
+    }
+}
+static uint8_t *zoomy; static uint32_t lsh, lsn, lspics, lsruns, lsrects; static bool ls_line;
+extern int lspc_no_direct;
+static void lsb(const void *p, size_t n) { const uint8_t *b = p; for (size_t i = 0; i < n; i++) lsh = (lsh ^ b[i]) * 16777619u; }
+static bool ls_run(void *ctx, const lspc_run_t *u, int n) {
+    (void)ctx;
+    for (; n; n--, u++, lsn++) {
+        lspc_run_t r = *u; lsb(&r.code, 4); lsb(&r.line0, 2); lsb(&r.line1, 2); lsb(&r.x, 2); lsb(&r.slot, 2); lsb(&r.r0, 6);
+    }
+    return true;
+}
+static bool ls_job(void *ctx, const lspc_job_t *j) {
+    (void)ctx; if (!j) { lsb("end", 3); return true; }
+    lsb(&j->n, 2); lsb(&j->visible, 1); lsb(&j->x, 2); lsb(&j->y, 2); lsb(&j->s0, 2); lsb(&j->s1, 2); lsb(&j->zx, 3);
+    for (int i = 0; i < j->ntiles; i++) { lsb(&j->tile[i].bw, 4); lsb(&j->tile[i].tile, 4); }
+    lsn++; return true;
+}
+static lspc_rect_t *ls_rc[2]; static int ls_rn;
+static bool ls_rect(void *ctx, const lspc_run_t *u, int n) {
+    lspc_rect_t *o = ctx;
+    for (; n; n--, u++) { lspc_piece_t p[LSPC_MAX_PIECES]; int np = lspc_run_pieces(u, p);
+        for (int i = 0; i < np; i++) { if (ls_rn == 200000) return false; o[ls_rn++] = lspc_piece_rect(u, p + i); } }
+    return true;
+}
+static void lspc_steps(uint32_t j) {
+    lspc_state_t st = {0}; st.vram = NEO.vram; st.aa_counter = NEO.aa_counter; st.aa_disabled = NEO.aa_disabled;
+    uint32_t h[2], n[2];
+    for (int k = 0; k < 2; k++) {
+        lspc_no_direct = k; lsh = 2166136261u; lsn = 0; lspc_pre_reset();
+        lspc_state_t s = st; int r = lspc_build_path(&s, NULL, 0, zoomy, 0xfffff, NULL, ls_run, ls_job, NULL, -1);
+        lsb(&r, 4); h[k] = lsh; n[k] = lsn;
+    }
+    lspc_no_direct = 0;
+    if (h[0] != h[1] || n[0] != n[1]) { fprintf(stderr, "p1boot: picture %u: %u runs and jobs in one pass (%08x), %u by the general path (%08x)\n", j, n[0], h[0], n[1], h[1]); exit(1); }
+    int rn[2];
+    if (!ls_rc[0]) for (int k = 0; k < 2; k++) ls_rc[k] = calloc(200000, sizeof(lspc_rect_t));
+    { lspc_state_t s = st; lspc_pre_reset(); rn[0] = lspc_build(&s, NULL, 0, zoomy, 0xfffff, NULL, ls_rc[0], 200000); }
+    { lspc_state_t s = st; ls_rn = 0; lspc_pre_reset(); lspc_build_path(&s, NULL, 0, zoomy, 0xfffff, NULL, ls_rect, NULL, ls_rc[1], 0); rn[1] = ls_rn; }
+    if (rn[0] != rn[1] || memcmp(ls_rc[0], ls_rc[1], (size_t)rn[0] * sizeof(lspc_rect_t))) { fprintf(stderr, "p1boot: picture %u: rectangles %d, line by line %d, or they differ\n", j, rn[0], rn[1]); exit(1); }
+    lspics++; lsruns += n[0]; lsrects += (uint32_t)rn[0];
+}
+static void ls_end(void) { fprintf(stderr, "p1boot: %u pictures equal by the three ways: %u runs and jobs, %u rectangles\n", lspics, lsruns, lsrects); }
+#ifdef NAT_OVL_HOST   /* tools/p1_ovlseq.sh: P1_OVLSEQ, the overlay groups in the order the code needs them, 0xffff at each VBlank (native_rt.h) */
+extern FILE *nat_ovl_seqf; void nat_ovl_seq_irq(void);
+/* P1_USE: per VBlank the phase (0x101ADC, big-endian word) as "S phase", and each 4 KB page of the P ROM at its first read since
+ * the phase changed ("P page"; the pages without access until then): tools/p1_preload.py */
+#include <signal.h>
+#include <sys/mman.h>
+static FILE *usef;
+static void on_rom(int sig, siginfo_t *si, void *u) {
+    (void)u; uint8_t *a = si->si_addr;
+    if (a < rom || a >= rom + sizeof rom) { signal(sig, SIG_DFL); return; }
+    uint32_t pg = (uint32_t)(a - rom) >> 12; mprotect(rom + (pg << 12), 4096, PROT_READ); fprintf(usef, "P %u\n", (unsigned)pg);
+}
+static void use_step(void) {
+    static int ph = -1; int p = NEO.ram[0x1adc] << 8 | NEO.ram[0x1add];
+    if (p != ph) { if (ph < 0) { struct sigaction sa = {.sa_sigaction = on_rom, .sa_flags = SA_SIGINFO}; sigaction(SIGSEGV, &sa, NULL); }
+        ph = p; mprotect(rom, sizeof rom, PROT_NONE); }
+    fprintf(usef, "S %d\n", p);
+}
+#endif
+/* P1_ENLOG=1: a line per VBlank where the energy bar (p1hw.c, P1_ENERGY=1 turns it on), the ship's invulnerability
+ * 0x1016AD, its state (the ship's +2, 0x101A0C its address), the lives 0x10132A/B or the shots fired (0xD24A's edge:
+ * 0x10169D set) change, with the logic step 0x101008; at the end the shots and the charge's top (P1_ENFROM: from that
+ * VBlank on) */
+static int enlog; static uint32_t enfrom, shots, shot0, shot1, charge_max;
+static void energy_end(void) { fprintf(stderr, "EN end: %u VBlanks with a shot fired (0x10169D), the first %u, the last %u; charge 0x101696 at most %u\n", shots, shot0, shot1, charge_max); }
+static void energy_log(uint32_t j) {
+    static uint8_t last[8]; static int first = 1;
+    uint32_t sh = (uint32_t)NEO.ram[0x1a0c] << 24 | NEO.ram[0x1a0d] << 16 | NEO.ram[0x1a0e] << 8 | NEO.ram[0x1a0f];
+    uint8_t st = (sh >> 16 & 0xff) == 0x10 ? NEO.ram[(sh + 2) & 0xffff] : 0xff;
+    if (j < enfrom) goto log;
+    if (NEO.ram[0x169d]) { shots++; if (!shot0) shot0 = j; shot1 = j; }
+    if (NEO.ram[0x1696] > charge_max) charge_max = NEO.ram[0x1696];
+log:;
+    uint8_t now[8] = {p1_energy, NEO.ram[0x16ad] ? 1 : 0, st, NEO.ram[0x132a], NEO.ram[0x132b], NEO.ram[0x1736], NEO.ram[0x1ab0] ? 1 : 0, 0};
+    if (first || memcmp(now, last, sizeof now))
+        fprintf(stderr, "EN vb %u step %u energy %u inv %u(%u) state %02x lives %u/%u turn %u demo %u absorbed %u deaths %u shots %u\n", j,
+                (unsigned)(NEO.ram[0x1008] << 8 | NEO.ram[0x1009]), p1_energy, now[1], NEO.ram[0x16ad], st, now[3], now[4], now[5], now[6],
+                p1_energy_absorbed, p1_energy_deaths, shots);
+    memcpy(last, now, sizeof now); first = 0;
+}
+static void on_vblank(uint32_t j) {
+    if (enlog) energy_log(j);
+#ifdef NAT_OVL_HOST
+    static int once; if (!once++ && getenv("P1_OVLSEQ")) { nat_ovl_seqf = fopen(getenv("P1_OVLSEQ"), "wb"); if (!nat_ovl_seqf) { perror("P1_OVLSEQ"); exit(2); } }
+    nat_ovl_seq_irq();
+    static int uonce; if (!uonce++ && getenv("P1_USE")) { usef = fopen(getenv("P1_USE"), "w"); if (!usef) { perror("P1_USE"); exit(2); } }
+    if (usef) use_step();
+#endif
+    video(j);
+    if (zoomy) lspc_steps(j);
+    if (p1_unmapped) { fprintf(stderr, "p1boot: access not modelled %07X at VBlank %u\n", p1_unmapped, j); exit(1); }
+    /* P1_PAUSE=1: the port's pause (p1hw.c p1_pause_begin, as p1_n64.c play_vblank): the inputs' VBlanks are the
+     * console's, so those of a pause go by without a step, and the later events come that many steps later */
+    static uint32_t pz_off; static int pz_on = -1; if (pz_on < 0) pz_on = getenv("P1_PAUSE") && *getenv("P1_PAUSE") == '1';
+    while (pinev < ninev && inev[pinev].at <= j + pz_off) { inev_t *e = &inev[pinev++]; *e->p = (uint8_t)((*e->p & ~(1u << e->bit)) | (unsigned)e->val << e->bit); }
+    if (pz_on && p1_pause_begin(p1_in.start)) {
+        uint32_t f = j + pz_off;
+        do {
+            if (pinev >= ninev) { fprintf(stderr, "p1boot: paused at VBlank %u with no input left\n", j); exit(0); }
+            f++;
+            while (pinev < ninev && inev[pinev].at <= f) { inev_t *e = &inev[pinev++]; *e->p = (uint8_t)((*e->p & ~(1u << e->bit)) | (unsigned)e->val << e->bit); }
+        } while (!p1_pause_end(p1_in.start));
+        pz_off = f - j;
+    }
+    /* P1_PAUSE_AT=V (a window's table of reads, P1_IN, has no START): the player in turn's START pressed and released
+     * at VBlank V, for the pause's condition there (the log) and its two presses kept from the steps */
+    static long pz_at = -2; if (pz_at == -2) pz_at = getenv("P1_PAUSE_AT") ? atol(getenv("P1_PAUSE_AT")) : -1;
+    if ((long)j == pz_at) {
+        uint8_t b = (uint8_t)(NEO.ram[0x1736] ? 2 : 1);
+        int on = p1_pause_begin(b); fprintf(stderr, "p1boot: P1_PAUSE_AT %u: pause %s\n", j, on ? "on" : "refused");
+        if (on) { p1_pause_end(0); if (!p1_pause_end(b)) exit(3); p1_pause_end(0); }
+    }
+    if (save_n && j == save_n) { p1_state_save(save_st, p1_now); savef = fopen(save_in, "wb"); if (!savef) { perror(save_in); exit(2); } }
+    const uint8_t *m = NEO.ram + (R.a[7] & 0xffff);
+    if (trace) fprintf(stderr, "VB %u pc %06x step %u\n", j, (unsigned)(m[2] << 24 | m[3] << 16 | m[4] << 8 | m[5]) & 0xffffff, (unsigned)(NEO.ram[0x1008] << 8 | NEO.ram[0x1009]));
+    if (out) { uint32_t h[4] = {0x52315031u, j, 0xffffffffu, R.a[7]}; fwrite(h, 4, 4, out); fwrite(NEO.ram, 1, 0x10000, out); }
+    if (j > nsteps) { fprintf(stderr, "p1boot: %u VBlanks, step %u, %u sound commands\n", j - 1, (unsigned)(NEO.ram[0x1008] << 8 | NEO.ram[0x1009]), p1_nsnd); exit(0); }
+}
+int main(int argc, char **argv) {
+    if (argc < 5) { fprintf(stderr, "usage: p1boot IMAGE BIOS INPUTS STEPS [OUT]\n"); return 2; }
+    size_t psize = load(argv[1], rom, sizeof rom, 0);
+    load(argv[2], bios, sizeof bios, 1);
+    NEO.rom = rom; NEO.rom_size = (uint32_t)psize; NEO.rom_resident = (uint32_t)psize; NEO.bios = bios;
+    read_inputs(argv[3]); nsteps = (uint32_t)atoi(argv[4]);
+    if (argc > 5) out = fopen(argv[5], "wb");
+    if (getenv("P1_VID")) { vid = fopen(getenv("P1_VID"), "w"); vdpath = getenv("P1_VID"); }
+    if (getenv("P1_VDUMP")) { vdump = malloc(strlen(getenv("P1_VDUMP")) + 3); sprintf(vdump, ",%s,", getenv("P1_VDUMP")); }
+    if (getenv("P1_LSPC")) {
+        FILE *f = fopen(getenv("P1_LSPC"), "rb"); zoomy = calloc(1, 0x10000);
+        if (!f || fread(zoomy, 1, 0x10000, f) != 0x10000) { perror("P1_LSPC"); return 2; }
+        fclose(f); lspc_init(zoomy); atexit(ls_end);
+    }
+    p1_energy_on = getenv("P1_ENERGY") && *getenv("P1_ENERGY") == '1';
+    if (getenv("P1_STATE")) {   /* the measurement cartridge's start (p1_n64.c), on the host */
+        static p1_state_t st;
+        if (!p1_state_load(getenv("P1_STATE"), &st)) { fprintf(stderr, "not a P1 state\n"); return 2; }
+        intab = fopen(getenv("P1_IN"), "rb"); if (!intab) { perror("P1_IN"); return 2; }
+        p1_vblank_hook = on_vblank; p1_port_hook = on_port;
+        p1_in_irq = 1;
+        nat_run(mr32(0x64) & 0xffffff);
+        return 1;
+    }
+    trace = getenv("P1_TRACE") != NULL;
+    enlog = getenv("P1_ENLOG") != NULL; if (enlog) atexit(energy_end);
+    if (getenv("P1_ENFROM")) enfrom = (uint32_t)atoi(getenv("P1_ENFROM"));   /* (the shots and the charge counted from that VBlank on) */
+    if (getenv("P1_ALARM")) alarm((unsigned)atoi(getenv("P1_ALARM")));   /* (under gdb: where a hang is) */
+    if (getenv("P1_DSW") && *getenv("P1_DSW")) p1_in.dsw = (uint8_t)~strtoul(getenv("P1_DSW"), NULL, 16);
+    if (getenv("P1_SAVE")) { if (sscanf(getenv("P1_SAVE"), "%u:%511[^:]:%511s", &save_n, save_st, save_in) != 3) return 2; p1_port_hook = rec_port; }
+    p1_vblank_hook = on_vblank; p1_clock = 1; sndp_init(); upd4990a_init(2000, 1, 1, 7, 0, 0, 0);
+    /* power-on: the BIOS's vectors (the system latch 0: the BIOS at 0), bank 0, SR 0x2700 */
+    memset(&R, 0, sizeof R); NEO.latch = 0; NEO.bank_base = 0x100000;
+    R.sys = 0x2700; R.a[7] = mr32(0);
+    nat_run(mr32(4) & 0xffffff);
+    return 1;
+}

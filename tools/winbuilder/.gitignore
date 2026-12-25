@@ -1,0 +1,4 @@
+# Encrypted payload: holds ROM-derived data, never in git.
+payload.bin
+*.exe
+kof98builder

@@ -1,0 +1,27 @@
+# The captures whose host runs give the traces of Pulstar's native code (tools/gen_traces.sh: tools/check_native.sh
+# with NATIVE_TRACE=build/trace, each run equal frame by frame to its MAME 0.264 capture; then tools/gen_native.sh).
+# Lane B is the only source of the traces and of build/native/pulstar_native.c. The captures are in build/cap (never
+# in git); one per line, the capture's directory name. NATIVE_FD_C=1 (tools/framediff.c) makes the long windows
+# (chain_game_s6a to chain_ending, up to frame 201000 from power-on) take minutes instead of hours.
+chain_boot
+chain_warm
+chain_attract
+chain_opts_s1
+chain_irq2
+chain_play_s1
+chain_play_s2
+chain_game_s2
+chain_game_s3
+chain_game_s4
+chain_game_s5
+chain_game_s6a
+chain_game_s6b
+chain_game_s7
+chain_game_s8
+chain_game_s9
+chain_ending
+chain_easy_s2
+chain_best
+chain_2p
+chain_boot_vid
+chain_boot_vid2
