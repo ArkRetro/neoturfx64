@@ -14,7 +14,7 @@ p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--rom-dir',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
 p.add_argument('--end-frame',type=int,default=900);p.add_argument('--dump-frames',default='400,450')
 p.add_argument('--mame',default=shutil.which('mame') or '/usr/games/mame')
-p.add_argument('--game',default=os.environ.get('GAME','pulstar'))
+p.add_argument('--game',default=os.environ.get('GAME','turfmast'))
 a=p.parse_args()
 out=a.output.resolve();assert not out.exists() or not any(out.iterdir()),'Preserve earlier captures'
 out.mkdir(parents=True,exist_ok=True)

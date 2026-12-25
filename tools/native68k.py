@@ -798,7 +798,7 @@ def main():
     ap.add_argument('--bios', default='build/rom/sp-s2.sp1')
     ap.add_argument('--trace', nargs='*', default=[], help='PC traces (none: only the seeds and the vectors, the rest of '
                     'the program in the interpreter: the trace-free build, docs/PORTING_NEW_GAME.md)')
-    ap.add_argument('--game', default=os.environ.get('GAME', 'pulstar'), help='tools/game.py: kof98 keeps its '
+    ap.add_argument('--game', default=os.environ.get('GAME','turfmast'), help='tools/game.py: kof98 keeps its '
                     'hand-written functions (tools/recomp/nat_hand.h); any other game only the BIOS\'s (0xc00000 on)')
     ap.add_argument('--seeds', default=None, help='more function starts (hex); default: kof98 a3da,a494, other games none')
     ap.add_argument('--out', type=Path, default=Path('build/native/kof98_native.c'))

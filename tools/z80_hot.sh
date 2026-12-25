@@ -4,7 +4,7 @@
 # Makefile builds snd_cpu.o from build/z80/hot/$G_z80.c (tools/z80_hot_order.py: the same blocks, those that
 # run placed together for the I-cache). Each capture must still come out EQUAL BY FRAME.
 set -e
-G=${GAME:-pulstar}
+G=${GAME:-turfmast}
 [ $# -gt 0 ] || set -- chain_play_s1 chain_game_s3
 D=build/z80/${G}_z80hot; mkdir -p $D
 for c in "$@"; do

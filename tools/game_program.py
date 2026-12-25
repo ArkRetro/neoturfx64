@@ -33,7 +33,7 @@ def build(name, rom):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--game', default=os.environ.get('GAME', 'pulstar'))
+    ap.add_argument('--game', default=os.environ.get('GAME','turfmast'))
     ap.add_argument('--rom', type=Path, default=Path('build/rom'))
     ap.add_argument('--out', type=Path, default=Path('build/prog/p68k.bin'))
     ap.add_argument('--check', type=Path, nargs='*', default=[])

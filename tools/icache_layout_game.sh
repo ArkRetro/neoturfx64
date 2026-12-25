@@ -18,7 +18,7 @@
 # the environment (empty) for the old one. `same --text`: stage 1 places the .text only, the data may move.
 set -e
 D=${1:-92}
-GAME=${GAME:-pulstar}
+GAME=${GAME:-turfmast}
 CAP=${CAP:-chain_play_s1}
 EMU=${KOF_CPROF_EMULATOR:-build/ares-rsp/emu}
 WINDOWS=${KOF_LAYOUT_WINDOWS:-2340:2400:800 3120:3180:1000}

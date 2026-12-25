@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The game the build is for (Makefile GAME, default pulstar; docs/PORTING_NEW_GAME.md).
+"""The game the build is for (Makefile GAME, default turfmast; docs/PORTING_NEW_GAME.md).
 
 What changes from one Neo Geo cartridge to another, and nothing else: the MAME 0.264 ROM table (`mame -listxml
 GAME`, names, sizes, CRC-32, SHA-1, region and offset), the cartridge hardware of MAME's driver (neogeo.cpp: the

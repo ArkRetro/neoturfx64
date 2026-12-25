@@ -7,7 +7,7 @@ Input: a capture made by tools/mame/run_neogeo_eyecatch.py (the BIOS eyecatch
 of the user's own BIOS/cartridge, which also logs the cartridge header word at
 0x114: eyecatch flag, tile bank) plus the C-ROM pair 242-c1/242-c2 in
 build/rom/ (tools: make build/rom/.verified), interleaved as MAME's sprite
-region (ROM_LOAD16_BYTE); the BIOS logo tiles are in the first 64 KB.
+region (ROM_LOAD16_BYTE); the logo tiles are in the bank named by the header byte 0x115 (0 for kof98 and pulstar, 0x68 for turfmast).
 
 1. The flat NEOGEO letters are rebuilt from the C-ROM tiles exactly where the
    BIOS placed them (SCB1..SCB4 of the VRAM dump) and compared pixel by pixel
@@ -261,7 +261,7 @@ def main():
     p.add_argument('--depth',type=float,default=14.0,help='Extrusion depth (pixels)')
     p.add_argument('--gain',type=float,default=4.0,help='Jingle gain (the capture plays it far below the game music)')
     p.add_argument('--no-preview',action='store_true')
-    p.add_argument('--game',default=os.environ.get('GAME','pulstar'))
+    p.add_argument('--game',default=os.environ.get('GAME','turfmast'))
     a=p.parse_args();cap=a.capture
     # The header word at 0x114 as MAME's region holds it (logged by the capture before any change): 68000 byte
     # 0x114 the eyecatch flag, 0x115 the tile bank of the logo.
@@ -269,8 +269,11 @@ def main():
     flag,bank=head>>8,head&0xff
     import sys;sys.path.insert(0,str(ROOT/'tools'));import game as G
     cn=G.value(a.game,'sprites').split()
-    c1=(a.rom_dir/cn[0]).read_bytes()[:0x8000];c2=(a.rom_dir/cn[1]).read_bytes()[:0x8000]
-    sprites=bytearray(0x10000);sprites[0::2],sprites[1::2]=c1,c2;sprites=bytes(sprites)
+    # the C-ROM pair up to the end of the header's tile bank (256 tiles of 64 bytes a ROM from bank * 256): bank 0
+    # for kof98 and pulstar, 0x68 for turfmast
+    n=(bank+1)*256*64;c1=(a.rom_dir/cn[0]).read_bytes()[:n];c2=(a.rom_dir/cn[1]).read_bytes()[:n]
+    assert len(c1)==len(c2)==n,'C ROMs shorter than the header tile bank'
+    sprites=bytearray(2*n);sprites[0::2],sprites[1::2]=c1,c2;sprites=bytes(sprites)
     vram=struct.unpack('>34304H',(cap/f'vram{a.frame}.bin').read_bytes())
     pal=struct.unpack('>4096H',(cap/f'palette{a.frame}.bin').read_bytes())
     cols=logo_layout(vram,bank);palette=cols[0][3]

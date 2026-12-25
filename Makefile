@@ -1005,3 +1005,20 @@ $(GAME)-diag:
 	$(MAKE) $(GAME)-native.z64 KOF_DIAG=1
 	cp $(GAME)-native.z64 $(BUILD_DIR)/$(GAME)-diag-$(KOF_GIT).z64
 	@echo "DIAG ROM: $(BUILD_DIR)/$(GAME)-diag-$(KOF_GIT).z64"
+
+# ---- The start sequence alone (a test cartridge, never delivered): src/start_test.c, the logo, the soft DIP screen
+# and the FlashRAM backup RAM up to where the game cartridge would start the 68000 (lane C's tests in ares) ----
+START_ROMFS := $(BUILD_DIR)/$(GAME)/romfs-start
+START_OBJS := $(BUILD_DIR)/start/start_test.o $(BUILD_DIR)/src/neogeo_logo.o $(BUILD_DIR)/src/logo_credit.o $(BUILD_DIR)/src/kof_options.o \
+              $(BUILD_DIR)/src/kof_save.o $(BUILD_DIR)/src/kof_reset.o
+$(BUILD_DIR)/start/start_test.o: src/start_test.c src/kof_options.h src/kof_save.h src/neogeo_logo.h src/kof_reset.h
+	@mkdir -p $(dir $@)
+	$(N64_CC) $(N64_CFLAGS) -c -o $@ $<
+$(START_ROMFS)/.stamp: tools/build_start_romfs.py $(BUILD_DIR)/prog/p68k.bin $(wildcard $(BUILD_DIR)/$(GAME)/logo/*)
+	python3 tools/build_start_romfs.py $(GAME) $(START_ROMFS) && touch $@
+$(BUILD_DIR)/$(GAME)-start.dfs: N64_MKDFS_ROOT := $(START_ROMFS)
+$(BUILD_DIR)/$(GAME)-start.dfs: $(START_ROMFS)/.stamp
+$(BUILD_DIR)/$(GAME)-start.elf: $(START_OBJS)
+$(GAME)-start.z64: N64_ROM_TITLE = "START TEST"
+$(GAME)-start.z64: N64_ROM_SAVETYPE = flashram
+$(GAME)-start.z64: $(BUILD_DIR)/$(GAME)-start.dfs

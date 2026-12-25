@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs a cartridge (default pulstar.z64) in ares on its own Xvfb display for SECONDS, a screenshot every --shot-every
+"""Runs a cartridge (default turfmast.z64) in ares on its own Xvfb display for SECONDS, a screenshot every --shot-every
 seconds, with a private copy of ares's settings as tools/test_kof98_ares.py; the log in OUT/ares.log. Stops early on
 a KOF ERROR / assertion line or when ares exits. No input but START on the release's soft DIP screen at power-on
 (src/kof_options.c: Return, bound below to START, leaves it with nothing changed).
@@ -21,7 +21,7 @@ def x_alive(display):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument('--rom', type=Path, default=ROOT / 'pulstar.z64')
+    p.add_argument('--rom', type=Path, default=ROOT / 'turfmast.z64')
     p.add_argument('--display', default='91'); p.add_argument('--seconds', type=float, default=600)
     p.add_argument('--shot-every', type=float, default=30); p.add_argument('--out', type=Path, default=ROOT / 'build/ares-run')
     p.add_argument('--until', help='also stop once a log line matches this regex (e.g. "KOF P1 END")')

@@ -12,7 +12,7 @@
 set -e
 # GAME (tools/game.py, default pulstar): its native code build/native/$GAME_native.c (kof98: kof98_native.c) and its
 # captures' cfg/$GAME.cfg; pulstar's default capture chain_boot
-GAME=${GAME:-pulstar}
+GAME=${GAME:-turfmast}
 SRC=build/native/${GAME}_native.c; DEFCAPS=chain_boot
 [ $GAME = kof98 ] && DEFCAPS="chain_live chain_live7300 chain_play"
 GDEF=-DGAME_$(echo $GAME | tr a-z A-Z)   # GAME_KOF98: its protection in nhw.c; GAME_PULSTAR: its driver in snd_proto.c

@@ -4,7 +4,7 @@
 # run compares every frame with MAME's capture: a capture whose run is not EQUAL BY FRAME stops the script, and its
 # trace is not kept. Then tools/gen_native.sh (HOT=1 for the hot list and the overlay profile again).
 set -e
-G=${GAME:-pulstar}
+G=${GAME:-turfmast}
 caps=${*:-$(grep -v '^#' tools/native_traces_$G.txt)}
 T=build/trace.tmp; mkdir -p $T build/trace
 for c in $caps; do

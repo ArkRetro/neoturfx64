@@ -5,7 +5,7 @@
 # (0x000104-0x0fffff, the bank 0x200000-0x2fffff) at least as often as anywhere else. Any read there still gives the
 # same value by either path, so the list only changes the time. Never in git (it is the ROM's code's addresses).
 set -e
-G=${GAME:-pulstar}
+G=${GAME:-turfmast}
 B=build/native/bstat_sites
 [ $# -gt 0 ] || { echo "usage: $0 CAPTURE..." >&2; exit 2; }
 NATIVE_NSCHED=${NATIVE_NSCHED:-1} NATIVE_BUSSTAT=$B tools/check_native.sh "$@"

@@ -11,7 +11,7 @@
 # trace in build/trace, the ones the native code is checked on), no attract or random-control runs.
 set -e
 O=build/native/host
-G=${GAME:-pulstar}
+G=${GAME:-turfmast}
 if [ $G = kof98 ]; then caps=${*:-chain_live chain_live7300 chain_play chain_kyo_iori}
 else caps=${*:-$(ls build/trace/*.jsonl | sed 's|.*/||; s|\..*||' | sort -u | tr '\n' ' ')}; fi
 for c in $caps; do rm -f $O/hot.$c; done

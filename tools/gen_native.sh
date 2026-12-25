@@ -20,7 +20,7 @@
 # GAME_TRACES), no seeds, the code in build/native/$GAME_native.c, the overlays in build/native/ovl as kof98's, the hot
 # list and the profile from its captures (tools/native_hot.sh).
 set -e
-G=${GAME:-pulstar}
+G=${GAME:-turfmast}
 if [ $G != kof98 ]; then
   # check points every 160 cycles at most where they make no flag live (native68k.py NATIVE_MAXSPAN; NATIVE_MAXSPAN=0:
   # only the loop heads and the returns): chain_game_s5's exact runs interpret 2.17M instructions instead of 3.73M

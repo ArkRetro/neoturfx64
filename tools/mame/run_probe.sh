@@ -7,7 +7,7 @@
 # DIR/nvram/$GAME/saveram. The probe's variables (KOF_PROBE_AT, KOF_PROBE_RANGES, KOF_INPUTS...) pass through.
 set -e
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-G=${GAME:-pulstar}; D=$(realpath -m "$1")
+G=${GAME:-turfmast}; D=$(realpath -m "$1")
 rm -rf "$D/cfg" "$D/nvram"; mkdir -p "$D/cfg" "$D/nvram/$G"
 v=$((0x${KOF_DSW:-bf})); o=
 for b in 0 1 2 3 4 5 6 7; do

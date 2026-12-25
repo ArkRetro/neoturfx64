@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs MAME 0.264 (the game of $GAME, default pulstar, BIOS euro) headless with tools/mame/capture_video.lua
+"""Runs MAME 0.264 (the game of $GAME, default turfmast, BIOS euro) headless with tools/mame/capture_video.lua
 (docs/VIDEO.md). Captures land in build/capture/<name>/ (ROM-derived: never in git).
 
   capture_video.py NAME --frames 300,900 [--inputs first:last:port:field;...]
@@ -9,7 +9,7 @@ import argparse, os, subprocess, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAME = os.environ.get('KOF_MAME', '/usr/games/mame')
-GAME = os.environ.get('GAME', 'pulstar')
+GAME = os.environ.get('GAME','turfmast')
 
 def main():
     p = argparse.ArgumentParser()

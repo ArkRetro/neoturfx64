@@ -12,7 +12,7 @@ import game as G
 
 def main():
     args = sys.argv[1:]
-    name = os.environ.get('GAME', 'pulstar')
+    name = os.environ.get('GAME','turfmast')
     if args[:1] == ['--game']: name = args[1]; args = args[2:]
     if len(args) < 2 or name not in G.GAMES:
         sys.exit("uso: verify_rom.py [--game GAME] GAME.zip neogeo.zip [OUT_DIR]")
