@@ -29,7 +29,7 @@ uint32_t lspc_simple[4];
 #endif
 uint32_t lspc_fix_stat[3];
 bool lspc_check_wsplit;uint32_t lspc_wsplit_checked;   /* kof_main.c's check build: build_sprites checks lspc_state_t.wsplit's lists */   /* fix layer: pictures without effective map writes, pictures with them, rows from the cache */
-#include "native/feed_poll.h"   /* (p1_feed_poll: nothing on the host) */
+#include "native/feed_poll.h"
 #ifdef N64
 #include <libdragon.h>
 uint32_t lspc_prof[8];

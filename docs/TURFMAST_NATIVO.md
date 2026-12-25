@@ -1,7 +1,7 @@
 # turfmast: la lógica nativa sin tiempo y su cartucho
 
 El 68000 de `turfmast` como C nativo, sin ciclos y sin intérprete detrás (`docs/P1_SIN_MAQUINA.md` tiene el método).
-Un paso del juego por VBlank del N64. Mudo por ahora: las órdenes a 0x320000 se anotan ("KOF SNDCMD vblank orden").
+Un paso del juego por VBlank del N64, y los pasos que en la recreativa tardan más, los mismos VBlanks ("Los pasos largos").
 
 ## Hacerlo
 
@@ -43,6 +43,7 @@ siguiente código de operación; p1hw.c `p1_open_bus` la lee de la ROM para esas
     tools/turf_cmp.py      # RAM por paso contra una captura
     tools/turf_vram.py     # VRAM y paletas contra sus cuadros de vídeo
     tools/turf_raster.py   # las escrituras de IRQ2, por línea
+    tools/turf_vb.py       # VBlank a VBlank contra una captura, también dentro de los pasos largos
     tools/turf_steps.py   # las entradas de la captura en pasos; --pads: como registro para KOF_REPLAY
 
 Lo que queda distinto en la RAM, sin ciclos: el CCR apilado bajo la pila (0x10F2F7), los temporizadores y la copia de
@@ -73,22 +74,79 @@ De dónde salió:
 * **Orden de `.text` propio** (`tools/turf_layout.sh`, `build/native/turfmast_p1_layout.ld`, fuera de git): la lógica del
   título pasa de 10,6 a 6,3 ms. Sin ese fichero el cartucho se hace igual y `make` avisa.
 
-### La cadencia de la recreativa
+## Los pasos largos
 
-MAME 0.264 con las mismas entradas por paso: un VBlank por paso en todas las escenas de la tabla. Tarda más en los
-fundidos de la selección (tres tandas de 11 a 14 pasos de 3 VBlanks, y una de 2) y en las cargas (de 5 a 15 VBlanks). En `chain_hole1`, el paso k + 1 del cartucho es el k de la recreativa: todos los pasos
-de más de un cuadro del cartucho son de esos.
+MAME 0.264: un VBlank por paso en casi todo el juego. Tardan más los fundidos de la selección (de 2 a 3 VBlanks por paso),
+las cargas (de 5 a 15) y algunos pasos sueltos con muchos sprites (2). En esos pasos la recreativa atiende la IRQ1 por medio:
+sube 0x102E55, del que sale el azar, y lee los mandos. El cartucho hace lo mismo:
 
-El cartucho hace esos pasos **más deprisa** que la recreativa (un fundido, unos 21 ms por paso en lugar de 50,7; una
-carga de 15 VBlanks, 138 ms en lugar de 253). La lógica no cuenta ciclos y no sabe cuántos VBlanks dura un paso largo.
-Tampoco avanza en ellos el contador de VBlanks 0x102E55, del que sale el azar.
+* Las funciones de `tools/turfmast_long.txt` (1441 de 2928) restan sus ciclos de lo que falta hasta el VBlank siguiente (`g_cyc`,
+  el registro s5). Las demás no llevan ningún código de tiempo.
+* Cada 160 ciclos como mucho hay un punto de control. En el cartucho es una instrucción, `tlti $s5,n`, que solo salta si el
+  plazo ha vencido (native_rt.h `NAT_LCK`; la excepción la recoge kof_crash.c y sigue en `nat_long_tramp`). Son 4432. La función
+  sigue después con sus registros de C, porque el manejador devuelve los que toca.
+* Al vencer, `nat_p1_long` acaba el cuadro, espera al VI con el sonido alimentado (`play_vblank`, `p3_sound_update`) y entra en la IRQ1.
+* La IRQ2 que cae dentro de un paso largo se atiende a su hora y sus ciclos se descuentan (p1hw.c `p1_long_irq2`).
+
+La lista sale de un programa del anfitrión en el que cuentan todas las funciones: `tools/turf_long.sh VBLANKS ENTRADAS:DSW...`.
+La de ahora es la unión de las funciones que corren en algún paso de más de un cuadro en: las dos capturas, los guiones de
+`build/cap/turf_inputs`, `round_18` entera (100500 VBlanks) y 88 partidas al azar de 60000. Una función fuera de ella que corra
+en un paso largo no cuenta, y ese paso saldría corto. Si cambia el código 68000 traducido, hay que rehacerla.
+
+### Comprobado contra MAME
+
+`tools/turf_vb.py`, VBlank a VBlank (no paso a paso), con el código del cartucho en el anfitrión y las respuestas de sonido de la
+captura. "Dentro": VBlanks que llegan en mitad de un paso.
+
+| Partida | VBlanks | Dentro, allí y aquí |
+|---|---|---|
+| `chain_hole1` / `chain_boot` (memoria en todos) | 4742 / 2242 | 271 y 271 / 66 y 66 |
+| `basic_1credit` | 19244 | 664 y 664 |
+| `course_australia` / `germany` / `japan` / `usa` | 11244 cada una | 247, 251, 241, 246, iguales |
+| `d_button_match` / `match_2p` / `match_join` | 11244 / 13244 / 17244 | 429, 263, 534, iguales |
+| `putt_holein` / `stroke_2p` / `water_japan` | 9244 / 11244 / 13244 | 390, 315, 256, iguales |
+| `round_18`, el principio | 23244 | 967 y 967 |
+| al azar 16 | 59444 | 2146 y 2146 |
+
+0x102E55 es igual en todos los VBlanks, y cada uno llega en el mismo sitio, en la espera o dentro del paso. La VRAM y la paleta
+son iguales salvo en 0 a 3 VBlanks por partida, siempre dentro de un paso, en 1 a 3 palabras: la escritura que estaba a medias. En las
+dos capturas se miran en todos los VBlanks; en las demás, en unos 250 a 800 repartidos.
+
+La partida al azar 16 es la que llegaba al `TRAP #15` de 0x80B72. Con la cadencia de la recreativa no llega, ni aquí ni en MAME, ni
+llega ninguna de las 88 en 60000 VBlanks: era el azar desviado por la cadencia.
+
+En el cartucho (ares, con sonido): la RAM, la VRAM y la paleta iguales a las del anfitrión en los 232 puntos mirados (`P1_HASH`, cada 50
+VBlanks) de dos partidas. En la de `chain_hole1`, los VBlanks 1024 a 8192 duran 7178 VI (7168 sería exacto), y el búfer de audio no baja de 58 ms.
+
+**Sin comprobar contra MAME:** el resto de `round_18` (del VBlank 23244 en adelante, solo en el anfitrión), los finales, y lo que no
+jueguen esas partidas. En consola, nada. Con las respuestas de sonido propias (`--own-replies`, snd_proto.c) la demostración va un VBlank
+adelantada desde el 1105; sin investigar.
+
+### Coste en el juego normal
+
+ares, sin sonido, media de lógica más vídeo por paso, en ms (ventanas de 120 VBlanks):
+
+| | Título | Apuntar, hoyo 1 | Salida, hoyo 2 | Putt |
+|---|---|---|---|---|
+| Sin contar, orden de `.text` anterior | 11,07 | 10,25 | 10,20 | 10,32 |
+| Contando, ese mismo orden | 11,18 | 10,36 | 10,34 | 10,40 |
+| Contando, orden rehecho (lo que se entrega) | 11,07 | 10,22 | 10,19 | 10,33 |
+
+Contar cuesta de 0,08 a 0,14 ms por paso y 70 KB de código; el orden rehecho lo compensa, y deja la caché de sprites en 747 KB (antes 534).
+El orden depende del código: al cambiar la lista hay que volver a pasar `tools/turf_layout.sh`.
+
+### Lo que se podría llevar a Pulstar y KOF98
+
+Sus repositorios son otros y no se ha tocado ni ejecutado nada en ellos.
+
+* La pasada única con IRQ2 (`rst_scan`, `rst_chain`) solo sirve cuando la IRQ2 mueve sprites. Pulstar la usa para copiar paletas
+  (`docs/ARQ_NATIVA.md`) y KOF98 no la usa (`docs/PORTING_NEW_GAME.md`), así que no les aporta.
+* Los sprites a tamaño completo de más de 0x20 filas: Pulstar tiene la misma condición de 1 a 0x20 filas (`docs/RENDER_PULSTAR.md`). Ganarían las
+  escenas que los tengan; sin contarlos en sus capturas no se sabe cuáles.
+* El orden de `.text` por trazas: los dos ya tienen el suyo.
+* La cuenta con `tlti` vale para cualquier paso de más de un VBlank de los dos.
 
 ## Pendiente
 
-* La duración de los pasos largos (arriba). Vía exacta: sumar los ciclos de cada bloque como ya se hace en los
-  manejadores de IRQ2 (`TIMED`, `p1_hcyc`) y entregar al final los VBlanks que han pasado, con su IRQ1. Sin hacer.
-* 0x80B36 da nodos de una lista de 20 por cuadro para ordenar los árboles; el 21 cae en `TRAP #15` (0x80B72), que en la
-  ROM es un bucle sin salida (0xE416). Una de 88 partidas al azar llega ahí; en el cartucho es la pantalla de error. En
-  MAME, 60000 pasos de esa partida con las mismas entradas no llegaron a 0xE416, pero no lo descarta: el azar depende de
-  0x102E55, que en la recreativa avanza en los pasos largos, y las dos partidas se separan.
-* El sonido: `src/audio/snd_none.c` ocupa su sitio (`KOF_NO_SOUND` en el Makefile).
+* Lo que falta por comprobar de los pasos largos (arriba, "Sin comprobar contra MAME").
+* La demostración con las respuestas de sonido propias: un VBlank adelantada desde el 1105 (arriba).

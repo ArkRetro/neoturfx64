@@ -883,7 +883,7 @@ P1_ROMFS := $(BUILD_DIR)/$(GAME)/romfs-p1
 P1_OVL_DIR := $(BUILD_DIR)/p1/ovl
 P1_OVL_SRCS := $(if $(P1_INTERP)$(P1_ALL),,$(sort $(wildcard $(P1_OVL_DIR)/ovl_*.c)))
 P1_OVL_OBJS := $(patsubst $(P1_OVL_DIR)/%.c,$(P1_OVL_DIR)/obj/%.o,$(P1_OVL_SRCS))
-P1_OVL_CC = $(N64_CC) $(N64_CFLAGS) $(NAT_GREG_CFLAGS) -w -DNATIVE -DNAT_NOTIME -DP1_NHW -Itools/recomp -Isrc
+P1_OVL_CC = $(N64_CC) $(N64_CFLAGS) $(NAT_GREG_CFLAGS) -w -DNATIVE -DNAT_NOTIME -DP1_NHW -DGAME_$(GAME_UC) -Itools/recomp -Isrc
 P1_OVL_LINK = python3 tools/link_cpu_overlays.py --prefix NAT_OVL --sym nat_ovl_windows --cfg $(P1_OVL_DIR)/nat_ovl_cfg.h \
   --window-bytes $(NAT_OVL_WINDOW_BYTES) --no-call 'nf_[0-9A-F]{6}|nat_call_pc|nat_continue'
 $(P1_OVL_DIR)/obj/%.o: $(P1_OVL_DIR)/%.c tools/recomp/m68k_rt.h tools/recomp/native_rt.h src/native/nhw.h src/neo/neo_hw.h
@@ -898,7 +898,7 @@ $(BUILD_DIR)/p1/p1_ovl.o: src/native/p1_ovl.c $(P1_OVL_DIR)/nat_ovl_cfg.h
 	$(N64_CC) $(N64_CFLAGS) -I$(P1_OVL_DIR) -Isrc -c -o $@ $<
 $(BUILD_DIR)/p1/native_n64.o: $(P1_NATIVE_C) $(NAT_FLAGS_STAMP) tools/recomp/m68k_rt.h tools/recomp/native_rt.h tools/recomp/nat_hand.h $(wildcard tools/recomp/nat_hand_$(GAME).h) src/native/nhw.h src/neo/neo_hw.h
 	@mkdir -p $(dir $@)
-	$(N64_CC) $(N64_CFLAGS) $(NAT_OPT) $(NAT_GREG_CFLAGS) -w -DNATIVE -DNAT_NOTIME $(if $(P1_INTERP),-DNAT_OVL_INTERP) $(if $(P1_ALL),-DNAT_NOINTERP) -DP1_NHW -Itools/recomp -Isrc -c -o $@ $<
+	$(N64_CC) $(N64_CFLAGS) $(NAT_OPT) $(NAT_GREG_CFLAGS) -w -DNATIVE -DNAT_NOTIME -DGAME_$(GAME_UC) $(if $(P1_INTERP),-DNAT_OVL_INTERP) $(if $(P1_ALL),-DNAT_NOINTERP) -DP1_NHW -Itools/recomp -Isrc -c -o $@ $<
 $(BUILD_DIR)/p1/p1hw_n64.o: src/native/p1hw.c src/native/p1hw.h src/native/nhw.h src/neo/neo_hw.h
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) $(if $(P1_ALL),$(NAT_LIVE)) -DP1_NHW -DGAME_$(GAME_UC) -Isrc -Itools/recomp -c -o $@ $<   # (NAT_LIVE: the video writes as nhw.c's; pulstar's measured cartridges were built without it here)
