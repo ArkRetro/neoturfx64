@@ -8,6 +8,7 @@
 #     SEEDS): a state saved in the wait goes on at the object loop's return. The state's stacked return, 0xD5A2 in the
 #     middle of the wait loop, is put at the loop's start 0xD59C (a turn of the wait's counter, nothing else);
 #  3. its executed I-cache lines in ares (tools/p1_itrace.py; ARES_CPROF_EMU, DISPLAY_N) and tools/icache_layout.py.
+# KEEP_WIN=1: with the windows of build/p1/win as they are (the inputs are then not read: /dev/null twice)
 set -e
 H=$(realpath "$1"); R=$(realpath "$2"); cd "$(dirname "$0")/.."; o=${3:-build/native/turfmast_p1_layout.ld}
 T=${T:-/dev/shm/turf_layout}; D=${DISPLAY_N:-84}; W=$PWD/build/p1/win; mkdir -p "$T" "$W" build/native
@@ -28,6 +29,7 @@ pap 4340 $R
 pho 4500 $R
 pt2 5412 $R"
 echo "$list" | while read v n f; do
+  if [ -z "$KEEP_WIN" ]; then
   P1_SAVE="$n:$W/$v.st:$W/$v.in" P1_DSW=bf build/p1/p1boot build/prog/p68k.bin build/rom/sp-s2.sp1 "$f" $((n+120)) > /dev/null 2>&1
   python3 - "$W/$v.st" <<'P'
 import struct,sys
@@ -36,6 +38,7 @@ sp=struct.unpack_from('<I',b,8+15*4)[0]; o=8+18*4+8+(sp&0xffff)+2   # p1hw.h p1_
 if b[o:o+4]!=bytes.fromhex('0000d5a2'): sys.exit('%s: stacked return %s, not 0000d5a2'%(sys.argv[1],b[o:o+4].hex()))
 b[o:o+4]=bytes.fromhex('0000d59c'); open(sys.argv[1],'wb').write(b)
 P
+  fi
   rm -f build/turfmast/romfs-p1/p1in.bin build/turfmast/romfs-p1/p1state.bin
   make turfmast-p1.z64 P1_NOLAY=1 P1_NATIVE_C=build/p1/native_med.c KOF_NO_SOUND=1 P1_STATE="$W/$v.st" P1_IN="$W/$v.in" KOF_FRAME_LOG=1 > "$T/make.log" 2>&1 < /dev/null || { tail -3 "$T/make.log"; exit 1; }
   [ ! -f "$T/map" ] || [ $v = att ] || cmp -s build/turfmast-p1.map "$T/map" || { echo "$v: another link map"; exit 1; }

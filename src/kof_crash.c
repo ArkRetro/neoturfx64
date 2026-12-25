@@ -64,7 +64,13 @@ static __attribute__((noreturn)) void stop(void) {
     draw();
     for (;;) {}
 }
+/* the native code's check points in a step of more than one VBlank (tools/recomp/native_rt.h NAT_LCK, tlti $s5,n): not a
+ * crash, on in nat_long_tramp */
+extern uint32_t nat_long_epc __attribute__((weak)); extern void nat_long_tramp(void) __attribute__((weak));
 static void on_exception(exception_t *ex) {
+    if (nat_long_tramp && ex->code == EXCEPTION_CODE_TRAP && !(ex->regs->cr & 0x80000000u) && *(uint32_t *)ex->regs->epc >> 16 == 0x06aa) {
+        nat_long_epc = ex->regs->epc + 4; ex->regs->epc = (uint32_t)nat_long_tramp; return;
+    }
     if (depth) for (;;) {}
     snprintf(what, sizeof what, "EXCEPTION %d", (int)ex->code); snprintf(why, sizeof why, "%s", ex->info ? ex->info : "");
     c_pc = ex->regs->epc + ((ex->regs->cr & 0x80000000u) ? 4 : 0); c_ra = (uint32_t)ex->regs->ra; c_sp = (uint32_t)ex->regs->sp;

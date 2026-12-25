@@ -791,7 +791,8 @@ NT_DROP = re.compile(r'\s*(if \(__builtin_expect\(g_left <= |if \(0\) \{ X_|stat
 # timer's next count (src/native/p1hw.c, turfmast). turfmast: 0xE41C and the routines it has in 0x102EA8 (0x63778,
 # 0x6E504 on)
 TIMED = {'turfmast': ((0xe41c, 0xe440), (0x63b5e, 0x63f2c), (0x6e81a, 0x6e900))}
-# NATIVE_CYCPROF=1 (the host only: tools/turf_long.sh): every function also adds its cycles to p1_cyc, by function
+# NATIVE_CYCPROF=1 (the host only: tools/turf_long.sh): every function counts as those of
+# tools/<game>_long.txt, and adds its cycles to p1_cyc, by function
 CYCPROF = os.environ.get('NATIVE_CYCPROF') == '1'
 # Functions that count their cycles also without time (NATIVE_NOTIME): those that run in the steps of more than one VBlank
 # (tools/turf_long.sh finds them and writes tools/<game>_long.txt). g_cyc (a machine register: s5, the count's of the build
@@ -803,15 +804,17 @@ def long_fns():
 LONG = None
 CP_NT = re.compile(r'  if \(__builtin_expect\(g_left <= (-?\d+), 0\)\) \{ (?:g_left \+= (\d+); )?(.*)$')
 def notime_long(res):
-    out = []
+    out = []; pcs = []
     for ln in res:
+        m = re.match(r'\s*static const uint32_t cps_\[\d+\] NAT_TAB = \{([^}]*)\}', ln)
+        if m: pcs = m.group(1).split(',')
         m = CP_NT.match(ln)
-        if m: ln = f'  if (__builtin_expect(g_cyc <= {-int(m.group(2) or 0)}, 0)) {{ {m.group(3)}'
-        ln = re.sub(r'if \(0\) \{ (X_[0-9A-F]{6}): g_left -= \d+; \}', r'if (0) { \1:; }', ln)
-        if '\nCPX_:' in ln:
-            out.append('  SPILL_ALL return;\nCPX_: nat_p1_long(cps_[k_]); LOAD_ goto *labs_[k_];'); continue
-        if 'static const uint16_t spans_[' in ln: continue
-        ln = re.sub(r'const int32_t il_ = g_left \+ -?\d+;', 'const int32_t il_ = 0;', ln)
+        if m:   # (native_rt.h NAT_LCK: nothing saved, no label to come back to; IRQ1's handler gives every register back)
+            k = int(re.search(r'k_ = (\d+); goto CPX_', ln).group(1))
+            out.append(f'  NAT_LCK({int(m.group(2) or 0)}, {pcs[k]});'); continue
+        if NT_DROP.match(ln): continue
+        if '\nCPX_:' in ln: out.append('  SPILL_ALL return;\nCPX_: (void)k_; SPILL_ALL return;'); continue
+        ln = re.sub(r'const int32_t il_ = g_left \+ (-?\d+);', r'const int32_t il_ = g_cyc + (\1);' if CYCPROF else 'const int32_t il_ = 0;', ln)
         ln = re.sub(r'\bg_left -= ', 'g_cyc -= ', ln)
         if 'g_left' in ln: raise SystemExit(f'NATIVE_NOTIME: a use of g_left left: {ln.strip()[:160]}')
         out.append(ln)
@@ -822,11 +825,11 @@ def notime(res, timed=False, e=0):
     """NATIVE_NOTIME: a function's lines without the cycle count, the check points and their exact runs"""
     global LONG
     if LONG is None: LONG = long_fns()
-    if e in LONG and not timed and not CYCPROF: return notime_long(res)
+    if CYCPROF: res = [ln if '  if (0) { X_' in ln else re.sub(r'\bg_left -= ([^;]*);', rf'g_left -= \1; P1_CYC(\1, 0x{e:x}u);', ln) for ln in res]
+    if (CYCPROF or e in LONG) and not timed: return notime_long(res)
     out = []
     for ln in res:
         if NT_DROP.match(ln): continue
-        if CYCPROF: ln = re.sub(r'\bg_left -= ([^;]*);', rf'g_left -= \1; P1_CYC(\1, 0x{e:x}u);', ln)
         if '\nCPX_:' in ln: out.append('  SPILL_ALL return;\nCPX_: (void)k_; SPILL_ALL return;'); continue
         if timed:
             ln = re.sub(r'const int32_t il_ = g_left \+ (-?\d+);', r'const int32_t il_ = p1_hcyc - (\1);', ln)

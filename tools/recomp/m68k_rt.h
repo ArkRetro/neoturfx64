@@ -261,10 +261,12 @@ RT_OUT uint32_t f_roxr(uint32_t d, uint32_t cnt, uint32_t m, uint32_t s) {
  * source / per 01-10 pair of the source with a 0 appended). DIVU/DIVS: the
  * 68000's division microcode as analysed by J. Cwik ("68000 division
  * timing"); checked against MAME 0.264 through the bench's cycle counts. */
-RT_OUT uint32_t cyc_mulu(uint32_t src) { return 2u * (uint32_t)__builtin_popcount(src & 0xffffu); }
+/* the ones of 16 bits, without libgcc's table (the VR4300 has no such instruction) */
+static inline uint32_t rt_pop16(uint32_t x) { x -= x >> 1 & 0x5555u; x = (x & 0x3333u) + (x >> 2 & 0x3333u); x = (x + (x >> 4)) & 0x0f0fu; return (x + (x >> 8)) & 31u; }
+RT_OUT uint32_t cyc_mulu(uint32_t src) { return 2u * rt_pop16(src & 0xffffu); }
 RT_OUT uint32_t cyc_muls(uint32_t src) {
     uint32_t x = (src & 0xffffu) << 1;
-    return 2u * (uint32_t)__builtin_popcount((x ^ (x >> 1)) & 0xffffu);
+    return 2u * rt_pop16((x ^ (x >> 1)) & 0xffffu);
 }
 RT_OUT uint32_t cyc_divu(uint32_t dividend, uint32_t divisor) {
     divisor &= 0xffffu;

@@ -515,8 +515,19 @@ static uint16_t read16(uint32_t a, uint16_t m) {
     }
     return p1_open_bus(a);
 }
+#ifdef P1_CYCPROF   /* P1_IOLOG=FROM:TO (VBlanks): "IOW a d cycle" of the writes past the RAM, as a capture's debug.log has them */
+static void io_log(uint32_t a, uint16_t d) {
+    static uint32_t lo, hi; static int once; if (!once++ && getenv("P1_IOLOG")) sscanf(getenv("P1_IOLOG"), "%u:%u", &lo, &hi);
+    if (p1_steps < lo || p1_steps >= hi) return;
+    const int64_t t = irq2_in ? irq2_now() : (int64_t)P1_FRAME_CYCLES - R.ileft - long_gap + irq2_acc;
+    fprintf(stderr, "IOW %u %06x %x %lld\n", p1_steps, (unsigned)a, d, (long long)(p1_vb_next - P1_FRAME_CYCLES) + t);
+}
+#endif
 static void write16(uint32_t a, uint16_t d, uint16_t m) {
     a &= 0xfffffe;
+#ifdef P1_CYCPROF
+    if ((a >> 20) == 3) io_log(a, d);
+#endif
     if (a >= 0x100000 && a < 0x200000) {
         uint8_t *p = NEO.ram + (a & 0xffff);
         if (m & 0xff00) p[0] = (uint8_t)(d >> 8);
@@ -595,12 +606,13 @@ uint32_t p1_repeat, p1_in_irq; static int again;
 #ifdef P1_CYCPROF
 /* the host's count of every step (tools/turf_long.sh): P1_CYCOUT=FILE, "VBlank cycles pc" and, from P1_CYCMIN cycles on,
  * " entry:cycles" of its functions */
-uint32_t p1_cyc, p1_fcyc[1 << 20];
+uint32_t p1_cyc, p1_fcyc[1 << 20], p1_ftop, p1_fst[1 << 20]; extern uint32_t p1_nlong;
 void p1_cyc_step(uint32_t pc) {
-    static FILE *f; static uint32_t lim; if (!f) { f = fopen(getenv("P1_CYCOUT"), "w"); lim = (uint32_t)atoi(getenv("P1_CYCMIN")); }
+    static FILE *f; static uint32_t lim; if (!f) { f = fopen(getenv("P1_CYCOUT"), "w"); lim = getenv("P1_CYCMIN") ? (uint32_t)atoi(getenv("P1_CYCMIN")) : ~0u; }
     fprintf(f, "%u %u %x", p1_steps, p1_cyc, (unsigned)pc);
-    if (p1_cyc >= lim) for (uint32_t i = 0; i < 1u << 20; i++) if (p1_fcyc[i]) fprintf(f, " %x:%u", (i & 0x7ffff) << 1 | (i >> 19) * 0xc00000, p1_fcyc[i]);
-    fputc('\n', f); memset(p1_fcyc, 0, sizeof p1_fcyc); p1_cyc = 0;
+    static uint32_t nl; const int in = p1_nlong != nl; nl = p1_nlong;   /* (a step of more than one VBlank: its functions) */
+    if (in || p1_cyc >= lim) for (uint32_t k = 0; k < p1_ftop; k++) { const uint32_t i = p1_fst[k]; fprintf(f, " %x:%u", (i & 0x7ffff) << 1 | (i >> 19) * 0xc00000, p1_fcyc[i]); }
+    fputc('\n', f); while (p1_ftop) p1_fcyc[p1_fst[--p1_ftop]] = 0; p1_cyc = 0;
 }
 #endif
 void p1_irq_end(void) { p1_in_irq = 0; }
@@ -636,6 +648,10 @@ int p1_inlong; uint32_t p1_nlong;
 /* IRQ2 inside such a step (a course's load ends with the timer armed): its firings come before the VBlank in the count,
  * each handler's cycles off it; long_gap: from the next of them to the VBlank. Those of the step's first frame, taken
  * at its end (p1_irq2_late), only their cycles */
+/* long_arm: a step that starts with IRQ2 running (the raster scenes) has its handlers taken at the wait after it, as every
+ * such step; but one so long that with their cycles (the frame before's, the same firings) it can pass the VBlank takes
+ * them inside from that count on */
+static int long_arm; static int32_t long_was; static int64_t late_end;   /* (late_end: of the handler before, in this frame) */
 static int32_t long_next(int32_t left) {
     long_gap = long_step && irq2_at < P1_FRAME_CYCLES ? (int32_t)(P1_FRAME_CYCLES - irq2_at) : 0;
     if (long_gap > left && left > 0) long_gap = left;
@@ -643,24 +659,32 @@ static int32_t long_next(int32_t left) {
 }
 int32_t p1_long_rearm(int32_t left) { p1_rearm = 0; return long_next(left + long_gap); }
 uint32_t p1_long_irq2(int32_t *left, uint32_t pc) {   /* the firing due, its handler; 0: none (*left: the count, <= 0 the VBlank) */
+    if (long_arm) { long_arm = 0; long_step = 1; *left = long_next(*left + long_gap); }
     while (*left <= 0 && long_gap > 0) {
-        const int64_t t = irq2_at, b = (int64_t)P1_FRAME_CYCLES - (*left + long_gap); const uint64_t c = p1_vb_next - P1_FRAME_CYCLES + (uint64_t)b;
+        /* (the firing's own time, not the check point's; the handler's cycles then come off the step's count) */
+        const int64_t t = irq2_at, b = t + 4 > late_end ? t + 4 : late_end; const uint64_t c = p1_vb_next - P1_FRAME_CYCLES + (uint64_t)b;
         irq2_at = (NEO.irq2ctrl & 0x80) && d_counter != 0xffffffffu ? t + irq2_period() : IRQ2_OFF;
         if (!(NEO.irq2ctrl & 0x10)) { *left = long_next(*left + long_gap); continue; }
-        irq2_in = 1; irq2_t0 = b + 50 + (int64_t)((15 - c % 10) % 10); p1_hcyc = 0; R.ileft = 0; p1_irq2_n++;
+        late_b = b; long_was = *left + long_gap; irq2_in = 1; irq2_t0 = b + 50 + (int64_t)((15 - c % 10) % 10); p1_hcyc = 0; R.ileft = 0; p1_irq2_n++;
         return frame(pc, 2);
     }
     return 0;
 }
-int32_t p1_long_irq2_end(void) { irq2_in = 0; return long_next((int32_t)(P1_FRAME_CYCLES - (irq2_t0 + p1_hcyc))); }
+int32_t p1_long_irq2_end(void) { irq2_in = 0; late_end = irq2_t0 + p1_hcyc; return long_next(long_was - (int32_t)(irq2_t0 + p1_hcyc - late_b)); }
 int32_t p1_long_left(int32_t left, uint32_t pc) {
     const int in = p1_inlong; p1_inlong = 0; if (in) left -= late_cyc;
-    late_cyc = 0; long_step = in; long_gap = 0;
+    const int32_t raster = in ? 0 : late_cyc;
+    late_cyc = 0; late_end = 0; long_step = in; long_gap = 0; long_arm = 0;
     static int game; game |= pc == 0xd5a2;
     if (!in && !(game && (pc == 0xd5a2 || pc == 0xc18714))) return 0x3fffffff;
     const int32_t b = in ? -left : 4;
     p1_nlong += (uint32_t)in;
-    return long_next((int32_t)P1_FRAME_CYCLES - b - 50 - (int32_t)((15 - (p1_vb_next - P1_FRAME_CYCLES + (uint64_t)b) % 10) % 10));
+#ifndef N64
+    if (getenv("P1_LONGLOG")) fprintf(stderr, "LONG %u in %d left %d pc %06x irq2 %u ctrl %02x\n", p1_steps, in, left, (unsigned)pc, p1_irq2_n, NEO.irq2ctrl);
+#endif
+    left = (int32_t)P1_FRAME_CYCLES - b - 50 - (int32_t)((15 - (p1_vb_next - P1_FRAME_CYCLES + (uint64_t)b) % 10) % 10);
+    if (raster) { long_arm = 1; long_gap = raster; return left - raster; }
+    return long_next(left);
 }
 #endif
 uint32_t p1_irq2(uint32_t pc) {

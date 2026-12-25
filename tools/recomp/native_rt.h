@@ -533,15 +533,15 @@ static void nat_p1_handler_r(uint32_t v, uint32_t pc) {
     if (nat_ret != pc) { p1_irq_end(); nat_p1_left = nat_ret; nat_p1_cyc = g_cyc; longjmp(nat_jb, 4); }
 }
 #ifdef P1_CYCPROF   /* (the host: tools/turf_long.sh; every function's cycles in the step, src/native/p1hw.c) */
-extern uint32_t p1_cyc, p1_fcyc[]; void p1_cyc_step(uint32_t pc);
-#define P1_CYC(n, e) do { uint32_t c_ = (uint32_t)(n); p1_cyc += c_; p1_fcyc[((e) & 0xfffffu) >> 1 | ((e) >> 23) << 19] += c_; } while (0)
+extern uint32_t p1_cyc, p1_fcyc[], p1_ftop, p1_fst[]; void p1_cyc_step(uint32_t pc);
+#define P1_CYC(n, e) do { uint32_t c_ = (uint32_t)(n); const uint32_t f_ = ((e) & 0xfffffu) >> 1 | ((e) >> 23) << 19; p1_cyc += c_; if (!p1_fcyc[f_] && c_) p1_fst[p1_ftop++] = f_; p1_fcyc[f_] += c_; } while (0)
 #endif
 #ifdef GAME_TURFMAST
 extern int p1_inlong; int32_t p1_long_left(int32_t left, uint32_t pc); uint32_t p1_long_irq2(int32_t *left, uint32_t pc); int32_t p1_long_irq2_end(void);   /* (p1hw.c) */
 #endif
 static void nat_p1_take_r(uint32_t pc) {
 #ifdef P1_CYCPROF
-    p1_cyc_step(pc);
+    if (!p1_inlong) p1_cyc_step(pc);
 #endif
     if (p1_clock || p1_timer) { uint32_t w; while ((w = p1_irq2_late(pc))) nat_p1_handler_r(w, pc); }   /* (P2: p1hw.c) */
     do {
@@ -559,8 +559,12 @@ void nat_p1_wait(uint32_t pc) { NAT_G_OUT; nat_p1_take_r(pc); NAT_G_IN; }
 #ifdef GAME_TURFMAST
 /* a VBlank inside a step (tools/native68k.py notime_long: the cycles of the functions of tools/turfmast_long.txt since
  * the step's start): the frame's end and IRQ1's handler at this instruction, as at the wait, then the step goes on; with
- * the interrupts masked (IRQ1's own handler) it stays due for the first check point after */
-__attribute__((noinline, cold)) static void nat_p1_long(uint32_t pc) {
+ * the interrupts masked (IRQ1's own handler) it stays due for the first check point after. NAT_LCK(q, pc), the check
+ * point at pc (q: cycles of its block already taken off): the C function goes on with its own registers, as the
+ * 68000's code does after the RTE (what the handler stacks of them is dead: below the stack after it). In the
+ * cartridge it is one instruction, a trap when g_cyc <= -q: the exception (src/kof_crash.c) goes to nat_long_tramp, that
+ * keeps every register a call does not and comes back behind the trap; the pc it stacks is 0 */
+__attribute__((noinline, cold, used)) static void nat_p1_long(uint32_t pc) {
     NAT_G_OUT;
     if (!(R.sys & 0x0700)) {
         int32_t l = g_cyc; uint32_t w;
@@ -570,6 +574,59 @@ __attribute__((noinline, cold)) static void nat_p1_long(uint32_t pc) {
     }
     NAT_G_IN;
 }
+#ifdef N64
+uint32_t nat_long_epc;   /* (src/kof_crash.c: where the trapped code goes on) */
+__asm__(".section .text.nat_long_tramp,\"ax\",@progbits\n.globl nat_long_tramp\n.type nat_long_tramp,@function\nnat_long_tramp:\n"
+    ".set push\n.set noreorder\n.set noat\n"
+    "addiu $sp,$sp,-208\n"
+    "sd $1,48($sp)\n"
+    "sd $2,56($sp)\n"
+    "sd $3,64($sp)\n"
+    "sd $4,72($sp)\n"
+    "sd $5,80($sp)\n"
+    "sd $6,88($sp)\n"
+    "sd $7,96($sp)\n"
+    "sd $8,104($sp)\n"
+    "sd $9,112($sp)\n"
+    "sd $10,120($sp)\n"
+    "sd $11,128($sp)\n"
+    "sd $12,136($sp)\n"
+    "sd $13,144($sp)\n"
+    "sd $14,152($sp)\n"
+    "sd $15,160($sp)\n"
+    "sd $24,168($sp)\n"
+    "sd $25,176($sp)\n"
+    "sd $31,184($sp)\n"
+    "mflo $8\nmfhi $9\nsd $8,192($sp)\nsd $9,200($sp)\n"
+    "lui $8,%hi(nat_long_epc)\nlw $8,%lo(nat_long_epc)($8)\nsw $8,32($sp)\n"
+    "jal nat_p1_long\nmove $4,$0\n"
+    "ld $8,192($sp)\nld $9,200($sp)\nmtlo $8\nmthi $9\n"
+    /* (no interrupt between k0's load and the jump: their handler takes k0) */
+    "mfc0 $8,$12\nsw $8,36($sp)\nli $9,-2\nand $8,$8,$9\nmtc0 $8,$12\nnop\nnop\nnop\nnop\n"
+    "ld $1,48($sp)\n"
+    "ld $2,56($sp)\n"
+    "ld $3,64($sp)\n"
+    "ld $4,72($sp)\n"
+    "ld $5,80($sp)\n"
+    "ld $6,88($sp)\n"
+    "ld $7,96($sp)\n"
+    "ld $8,104($sp)\n"
+    "ld $9,112($sp)\n"
+    "ld $10,120($sp)\n"
+    "ld $11,128($sp)\n"
+    "ld $12,136($sp)\n"
+    "ld $13,144($sp)\n"
+    "ld $14,152($sp)\n"
+    "ld $15,160($sp)\n"
+    "ld $24,168($sp)\n"
+    "ld $25,176($sp)\n"
+    "ld $31,184($sp)\n"
+    "lw $26,32($sp)\nlw $27,36($sp)\naddiu $sp,$sp,208\njr $26\nmtc0 $27,$12\n"
+    ".set pop\n.size nat_long_tramp,.-nat_long_tramp\n.previous\n");
+#define NAT_LCK(q, pc) __asm__ volatile("tlti %0,%1" : "+r"(g_cyc) : "i"(1 - (q)) : "memory")
+#else
+#define NAT_LCK(q, pc) do { if (__builtin_expect(g_cyc <= -(q), 0)) nat_p1_long(pc); } while (0)
+#endif
 #endif
 #endif
 /* from the reset vector on: the code that is not inside a function (the BIOS's reset, jumps between

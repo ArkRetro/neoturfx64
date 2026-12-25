@@ -266,9 +266,9 @@ static void on_vblank(uint32_t j) {
     const uint8_t *m = NEO.ram + (R.a[7] & 0xffff);
     if (trace) fprintf(stderr, "VB %u pc %06x step %u\n", j, (unsigned)(m[2] << 24 | m[3] << 16 | m[4] << 8 | m[5]) & 0xffffff, P1_GSTEP());
     if (out) { uint32_t h[4] = {0x52315031u, j, 0xffffffffu, R.a[7]}; fwrite(h, 4, 4, out); fwrite(NEO.ram, 1, 0x10000, out); }
-    /* P1_OUTV=FILE: the VRAM and the palette bank shown at each VBlank from P1_OUTVFROM on (tools/turf_vb.py) */
+    /* P1_OUTV=FILE: A7, the work RAM, the VRAM and the palette bank shown at each VBlank from P1_OUTVFROM on (tools/turf_vb.py) */
     static FILE *ov; static uint32_t ovf; static int ovo; if (!ovo++ && getenv("P1_OUTV")) { ov = fopen(getenv("P1_OUTV"), "wb"); ovf = getenv("P1_OUTVFROM") ? (uint32_t)atoi(getenv("P1_OUTVFROM")) : 0; if (!ov) { perror("P1_OUTV"); exit(2); } }
-    if (ov && j >= ovf) { fwrite(&j, 4, 1, ov); fwrite(NEO.vram, 2, 0x8800, ov); fwrite(NEO.pal + ((NEO.latch & 0x80) ? 0x1000 : 0), 2, 0x1000, ov); }
+    if (ov && j >= ovf) { fwrite(&j, 4, 1, ov); fwrite(&R.a[7], 4, 1, ov); fwrite(NEO.ram, 1, 0x10000, ov); fwrite(NEO.vram, 2, 0x8800, ov); fwrite(NEO.pal + ((NEO.latch & 0x80) ? 0x1000 : 0), 2, 0x1000, ov); }
     if (j > nsteps) { fprintf(stderr, "p1boot: %u VBlanks, step %u, %u sound commands\n", j - 1, P1_GSTEP(), p1_nsnd); exit(0); }
 }
 int main(int argc, char **argv) {
