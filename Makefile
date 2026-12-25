@@ -919,7 +919,7 @@ $(BUILD_DIR)/p1/kof_crash.o: src/kof_crash.c src/kof_crash.h $(BUILD_DIR)/p1/com
 	$(N64_CC) $(N64_CFLAGS) '-DKOF_GIT="$(KOF_GIT)"' $(if $(filter turfmast,$(GAME)),'-DKOF_CRASH_NAME="TURF X64"') -Isrc -Itools/recomp -c -o $@ $<
 $(BUILD_DIR)/p1/p1_n64.o: src/native/p1_n64.c src/native/p1hw.h src/native/nhw.h src/neo/neo_hw.h $(KOF_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	$(N64_CC) $(N64_CFLAGS) -DP1_NHW -DGAME_$(GAME_UC) $(if $(P1_PLAY),-DP1_PLAY) $(if $(P1_SND),-DP1_SND=0x$(P1_SND)) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(P1_ZPROF),-DP1_ZPROF=$(P1_ZPROF)) $(if $(P1_ZPROF_MIN),-DP1_ZPROF_MIN=$(P1_ZPROF_MIN)) $(if $(P1_ZPROF_CB),-DP1_ZPROF_CB=1) $(if $(P1_ZPROF_SH),-DP1_ZPROF_SH=$(P1_ZPROF_SH)) $(if $(P1_HASH),-DP1_HASH) $(if $(P1_DELAY),-DP1_DELAY_US=$(word 1,$(P1_DELAY)) -DP1_DELAY_FROM=$(word 2,$(P1_DELAY)) -DP1_DELAY_TO=$(word 3,$(P1_DELAY))) -Isrc -Itools/recomp -c -o $@ $<
+	$(N64_CC) $(N64_CFLAGS) -DP1_NHW -DGAME_$(GAME_UC) $(if $(P1_PLAY),-DP1_PLAY) $(if $(P1_SND),-DP1_SND=0x$(P1_SND)) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(P1_ZPROF),-DP1_ZPROF=$(P1_ZPROF)) $(if $(P1_ZPROF_MIN),-DP1_ZPROF_MIN=$(P1_ZPROF_MIN)) $(if $(P1_ZPROF_CB),-DP1_ZPROF_CB=1) $(if $(P1_ZPROF_SH),-DP1_ZPROF_SH=$(P1_ZPROF_SH)) $(if $(P1_HASH),-DP1_HASH) $(if $(TF_LPROF),-DTF_LPROF) $(if $(P1_DELAY),-DP1_DELAY_US=$(word 1,$(P1_DELAY)) -DP1_DELAY_FROM=$(word 2,$(P1_DELAY)) -DP1_DELAY_TO=$(word 3,$(P1_DELAY))) -Isrc -Itools/recomp -c -o $@ $<
 $(BUILD_DIR)/$(GAME)/kof_main_p1.o: src/kof_main.c src/neo/neo_hw.h src/native/nhw.h tools/recomp/m68k_rt.h $(KOF_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) $(KOF_MAIN_FLAGS) -DKOF_NATIVE -DKOF_P1 $(if $(P1_PLAY),-DKOF_P1_PLAY) $(if $(P1_SND),-DKOF_P1_SND) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(KOF_HWSTRESS),-DKOF_HWSTRESS=$(KOF_HWSTRESS)) -c -o $@ $<
@@ -932,7 +932,7 @@ P1_LAY_IN ?= $(BUILD_DIR)/native/$(GAME)_p1_layout.ld
 P1_LAY_MD5 ?= $(if $(P1_ALL),,6236496cdc54c239aa819bffced12643)
 P1_LAYOUT_LD := $(BUILD_DIR)/p1/p1_layout.ld
 P1_SND_OBJS := $(if $(P1_PLAY)$(P1_SND),$(if $(KOF_NO_SOUND),$(if $(TF_SOUND),$(BUILD_DIR)/src/audio/turf_sound.o $(BUILD_DIR)/p1/mixer_split.o),$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o))
-$(BUILD_DIR)/src/audio/turf_sound.o: CFLAGS += $(if $(TF_SNDLOG),-DTF_SNDLOG)   # (by hand: rm that .o when it changes)
+$(BUILD_DIR)/src/audio/turf_sound.o: CFLAGS += $(if $(TF_SNDLOG),-DTF_SNDLOG) $(if $(TF_AIDUMP),-DTF_AIDUMP -DTF_SNDLOG)   # (by hand: rm that .o when it changes)
 $(BUILD_DIR)/$(GAME)/snd_none_tf.o: src/audio/snd_none.c src/audio/p3_sound.h src/audio/kof_audio.h
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) -DTF_SOUND -c -o $@ $<

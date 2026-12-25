@@ -222,6 +222,29 @@ static int heap_used(void) { heap_stats_t h; sys_get_heap_stats(&h); return h.us
 #ifdef P1_DELAY_US
 #define DELAY_AT(j) ((j) >= P1_DELAY_FROM && (j) < P1_DELAY_TO)
 #endif
+#ifdef TF_LPROF   /* make TF_LPROF=1 (development): where the long steps spend their time. Every 0.5 ms the interrupted
+                   * PC and $ra, while a step has run more than 25 ms; at its end "KOF LPROF step pc ra" lines (tools/turf_lprof.py) */
+#include "exception.h"
+extern void *interrupt_exception_frame;   /* (libdragon's inthandler.S: the interrupted context, a reg_block_t) */
+static volatile uint32_t lp_n, lp_t0; static volatile bool lp_in; static uint32_t lp_pc[1024], lp_ra[1024];
+static void lp_tick(int ovfl) {
+    (void)ovfl;
+    if (!lp_in || TICKS_READ() - lp_t0 < TICKS_FROM_MS(25) || lp_n >= 1024 || !interrupt_exception_frame) return;
+    const reg_block_t *f = (const reg_block_t *)((const char *)interrupt_exception_frame + 32);   /* (inthandler.S: STACK_GPR) */ lp_pc[lp_n] = f->epc; lp_ra[lp_n] = (uint32_t)f->gpr[31]; lp_n++;
+}
+static void lp_end(uint32_t j) {
+    static bool on;
+    if (!on) { on = true; timer_init(); new_timer(TICKS_FROM_US(500), TF_CONTINUOUS, lp_tick); }
+    lp_in = false;
+    for (uint32_t i = 0; i < lp_n; i++) debugf("KOF LPROF %lu %08lx %08lx\n", (unsigned long)j, (unsigned long)lp_pc[i], (unsigned long)lp_ra[i]);
+    lp_n = 0;
+}
+#define LP_END(j) lp_end(j)
+#define LP_BEGIN() do { lp_t0 = TICKS_READ(); lp_in = true; } while (0)
+#else
+#define LP_END(j) ((void)0)
+#define LP_BEGIN() ((void)0)
+#endif
 static void play_vblank(uint32_t j) {
 #ifdef P1_DELAY_US   /* make P1_DELAY="us from to": a longer step, as on a slower machine */
     if (DELAY_AT(j)) { uint32_t d0 = TICKS_READ(); while (TICKS_READ() - d0 < TICKS_FROM_US(P1_DELAY_US)) {} }
@@ -248,6 +271,7 @@ static void play_vblank(uint32_t j) {
     if (p1_unmapped) { debugf("KOF ERROR P2: access not modelled %07lx at step %lu\n", (unsigned long)p1_unmapped, (unsigned long)j); p1_unmapped = 0; }
     /* the sound (src/audio/p3_sound.c): one arcade frame more for its slot times, and the AI fed, also while
      * waiting for the VI */
+    LP_END(j);
     p3_sound_frame();
     uint32_t ts = TICKS_READ(); p3_sound_update(); uint32_t du = TICKS_READ() - ts;
     /* the step's time (from the VI it started at to here, the sound's update apart) and whether it overran its field */
@@ -263,7 +287,7 @@ static void play_vblank(uint32_t j) {
         p1_play_wait += wt - wb; p1_play_snd += wb; p2_snd_wait += wt;
     }
     vi_end = neo_vi_count();
-    step_t0 = TICKS_READ();
+    step_t0 = TICKS_READ(); LP_BEGIN();
     if (!(j & 1023)) {
         debugf("KOF P2 step=%lu vi=%lu resets=%lu snd=%lu\n", (unsigned long)j, (unsigned long)vi_end, (unsigned long)p1_nresets, (unsigned long)p1_nsnd);
         if (p2_nsteps)

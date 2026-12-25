@@ -363,10 +363,12 @@ static void tz_track(void) {   /* the latch, once per step (the steps the pause 
     else if (NEO.ram[0x2ea6] && !tz_ea6) tz_hole = 1;
     tz_ea6 = NEO.ram[0x2ea6];
 }
+extern const uint8_t kof_replay_on __attribute__((weak));   /* (src/kof_main.c, make KOF_REPLAY: no port pause, the
+                                                                 * capture's START presses are the arcade's, e.g. round_18's) */
 int p1_pause_begin(uint8_t start) {
     tz_track();
     uint8_t e = start & (uint8_t)~pz_prev & 3; pz_prev = start; p1_pause_mask &= start;
-    if (!e || !tz_hole) return 0;
+    if (!e || !tz_hole || &kof_replay_on) return 0;
     for (int p = 0; p < 2; p++)
         if ((e >> p & 1) && NEO.ram[0xfdb6 + p] == 1) {
             tz_bit = (uint8_t)(1 << p); p1_pause_mask |= tz_bit; p1_pauses++; tz_sound();

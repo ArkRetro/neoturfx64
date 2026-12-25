@@ -219,10 +219,11 @@ void p3_sound_frame(void) {
     for (tick_cyc += 202752; tick_cyc >= 71928; tick_cyc -= 71928) tick();   /* (a VBlank is 202 752 cycles of the 68000) */
 }
 
+static short *wbuf; static int wpos;   /* (the buffer being mixed, below) */
 static void do_cmd(uint16_t c) {
     if (!ready) return;
 #ifdef TF_SNDLOG   /* make TF_SNDLOG=1: each byte with the arcade frame it came in (snd_none.c's line; a word: the port's own) */
-    debugf("KOF SNDCMD %lu %02x\n", (unsigned long)frame, c);
+    debugf("KOF SNDCMD %lu %02x %lu\n", (unsigned long)frame, c, (unsigned long)(p3_sound_stats.buffers * (uint32_t)audio_get_buffer_length() + (wbuf ? (uint32_t)wpos : 0)));   /* (the sample it starts at) */
 #endif
     if (c >= 0x100) { serial++; effect(c); return; }   /* tf_sound_effect: the word alone, the mode left as it is */
     uint8_t b = (uint8_t)c;
@@ -268,7 +269,7 @@ static void do_cmd(uint16_t c) {
  * after a wait) into the buffer being written, in pieces of 8 samples; under 256 it waits for the next call. The last piece is
  * left queued (tools/patch_mixer.py). The first call fills every buffer. */
 extern bool kof_mixer_split; extern void kof_mixer_finish(void);
-static short *wbuf; static int wpos; static uint32_t mix_last; static uint64_t mix_credit; static bool mix_on;
+static uint32_t mix_last; static uint64_t mix_credit; static bool mix_on;
 static void do_cmd(uint16_t cmd);
 static struct { uint16_t cmd; uint32_t frame; } cq[64]; static int ncq;   /* the commands since the last mix (>= 0x100: tf_sound_effect's words) */
 static void flush_cmds(void) {
@@ -300,9 +301,29 @@ static void queue_look(uint32_t t) {
     if ((uint32_t)d < p3_sound_stats.depth_min) p3_sound_stats.depth_min = (uint32_t)d;
     if ((uint32_t)d < pan_low) pan_low = (uint32_t)d;
 }
+#ifdef TF_AIDUMP   /* make TF_AIDUMP=1 (development: tools/turf_aicheck.py): each buffer handed to the AI, as "KOF AI n ms_left
+                    * base64" (n from 0; ms_left: the AI's queue before it, the play_end of queue_look), its samples
+                    * big-endian L R pairs as libdragon has them */
+static void ai_dump(const short *b, int len, uint32_t n) {
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static char o[4 * 1280 * 4 / 3 + 64];   /* (libdragon's buffer at 32 kHz: 1280 samples) */
+    const uint8_t *p = (const uint8_t *)b; int m = len * 4, k = 0;
+    int32_t d = (int32_t)(play_end - TICKS_READ()); if (d < 0) d = 0;
+    k = sprintf(o, "KOF AI %lu %lu ", (unsigned long)n, (unsigned long)TICKS_TO_US((uint32_t)d) / 1000);
+    for (int i = 0; i < m; i += 3) {   /* (the last group zero-padded: the reader takes len * 4 bytes) */
+        uint32_t v = (uint32_t)p[i] << 16 | (uint32_t)(i + 1 < m ? p[i + 1] : 0) << 8 | (i + 2 < m ? p[i + 2] : 0);
+        o[k++] = t[v >> 18]; o[k++] = t[v >> 12 & 63]; o[k++] = t[v >> 6 & 63]; o[k++] = t[v & 63];
+        if (k > (int)sizeof o - 8) break;
+    }
+    o[k++] = '\n'; o[k] = 0; fputs(o, stderr);
+}
+#endif
 static void mix_end(void) {
     kof_mixer_finish();
     if (!wbuf || wpos < audio_get_buffer_length()) return;
+#ifdef TF_AIDUMP
+    ai_dump(wbuf, wpos, p3_sound_stats.buffers);
+#endif
     queue_put(wpos); audio_write_end(); wbuf = NULL; p3_sound_stats.buffers++;
 }
 void p3_sound_cmd(uint8_t cmd) {

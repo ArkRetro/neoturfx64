@@ -318,6 +318,9 @@ static bool bench_drawn(uint32_t f) {
     return false;
 }
 #endif
+#if defined KOF_NATIVE && defined KOF_REPLAY
+const uint8_t kof_replay_on = 1;   /* (src/native/p1hw.c: no port pause in a replay) */
+#endif
 #if defined KOF_NATIVE && defined KOF_REPLAY && !defined KOF_CHECK
 #include "replay_pads.h"   /* tools/replay_pads.py */
 #ifdef REPLAY_PADS_ROM   /* make KOF_REPLAY_ROM=1: the entries in rom:/replay.bin, one PI read each */
