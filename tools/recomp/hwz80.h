@@ -5,6 +5,7 @@ void hwz80_latch(uint32_t byte);          /* NEO.sound_latch_sync */
 void hwz80_audio_rom(uint32_t cart);      /* NEO.audio_rom */
 void hwz80_reset(uint32_t unused);        /* the watchdog's soft reset */
 uint64_t hwz80_cycle(void);
+const uint8_t *hwz80_ram(void);            /* the Z80's RAM, F800-FFFF */
 extern uint8_t hwz80_reply;               /* soundlatch2 as the 68000 sees it */
 extern uint32_t hwz80_unmodelled;
 extern uint32_t hwz80_m1_mask;            /* the m1's size - 1 (default 0x3ffff, a 256 KB m1) */
