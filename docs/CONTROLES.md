@@ -107,7 +107,8 @@ La pausa:
 En la captura del swing, las letras salen oscuras: es la paleta 11 que el juego tiene en ese momento, congelada como
 todo lo demás. No hay referencia del juego en ese punto, porque su pausa solo existe en modo doméstico.
 
-El START de P2 para unirse no se ha probado aún en ares; la condición lo deja pasar porque P2 tiene estado 0.
+El START de P2 para unirse también se probó en ares: moneda y START del mando 2 mientras P1 apunta (VBlank 2226). No
+hubo pausa y el juego pasó a «HERE WE GO INTO THE MATCH PLAY FINALS WITH NEW COMER».
 
 ### Backup RAM de este juego
 
