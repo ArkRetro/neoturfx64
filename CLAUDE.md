@@ -24,6 +24,12 @@
   en la ROM de Turf Masters.
 - Método (el de Metal Slug X64 y Pulstar): lógica nativa sin ciclos, un paso por
   VBlank, sonido grabado por órdenes. No se busca la exactitud de ciclos.
+- Arranque obligatorio, igual que en todos los ports (petición del usuario):
+  letras NEOGEO girando en 3D con «Port by ArkRetro» debajo
+  (`src/neogeo_logo.c`, `src/logo_credit.c`), luego el menú de DIP switches,
+  navegable y seleccionable con el mando (`src/kof_options.c`), y después el
+  juego. Nada de emulación en el cartucho que se entrega: ni intérprete del
+  68000, ni Z80, ni YM2610.
 - Al cerrar cada avance, actualiza en `docs/` los documentos de estado que toque:
   ARCHITECTURE, MEMORY_MAP, SYMBOLS, ROM_FORMAT, PROGRESS, BUGS, TEST_RESULTS,
   PERFORMANCE, HARDWARE_VALIDATION y NEXT_STEPS (`.md`). Mando: `docs/CONTROLES.md`.
