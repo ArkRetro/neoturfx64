@@ -167,10 +167,32 @@ This is match_join with P1's D held 40 frames at 6080, 6380 and 7020, and P2's D
 Nothing changes on screen.
 The read at 0xF4CC (match play with D held) never runs, and 0x10D4BC does not change.
 
-## Pending: name entry (not recorded)
+## ne_search: a full round in the top 5 (host search; cartridge only, MAME diverges)
 
-Name entry needs a top-5 score on BEST SCORE (the 5th entry is +4 over 18 holes); `round_18` ends 32nd. Recording it
-needs a shot-by-shot search (aim, power, height) with MAME save states and a replay from power-on; postponed.
+Name entry needs a top-5 score on BEST SCORE (the 5th entry is +4 over 18 holes); `round_18` ends 32nd.
+
+The search runs on the host (`p1boot`, the cartridge's own code), shot by shot, with legitimate inputs only and no
+memory writes:
+- `P1_FORK=N` makes p1boot a fork server at VBlank N. `T FILE MIN MAX ADDR VAL` tries an input file in a child, which
+  stops when byte ADDR turns VAL (after being something else) and prints the watched bytes (`P1_FORKOUT`).
+  `F FILE N` makes a child the server at N; `Q` ends it and the parent serves again (backtracking).
+- A shot is aim (U/D club, L/R aim), A for power, A for impact. Each trial runs to the next aim (0x102EA6 = FF) and
+  is scored by the distance to the pin (0x10D4AA). Continues: START, then A every 90 frames until the next aim;
+  5 credits (coins at 1182-1282).
+
+Result (about 25 min of search; the inputs are in `build/cap/turf_inputs/ne_search.in`, MAME frames, 380 events):
+- 18 holes in 68 strokes (−4): 3 3 2 3 4 3 3 3 4 6 2 3 3 2 8 4 5 7, "South Europe International", 3rd place;
+- the host writes the record at VBlank 76302 (0x100004: `FC 00 E6 E6 01`: −4, first place, the letters left to the
+  timer) and saves at 77608 (0x10FDB6 1 → 0, backup RAM fnv1a 3d798060).
+
+On the cartridge (ares, 83500 steps, 48 min): the same save request, fnv1a 3d798060; 0 dry; no error. Pictures at
+74300 (TRIPLE BOGEY on 18), 75200 (FINAL ROUND leaderboard), 76200 (PLAYER 1 3rd PLACE), 77200 (the ending's
+sunset), then the title's countdown and a new game.
+
+MAME does not follow it: the first difference is at interrupt 28904 (`tools/turf_vb.py` on a `probe_vb.lua` capture:
+MAME waits at 0xD59C, the host is inside a step at 0x5C0), and the stroke 2 aim at frame 29458 there comes at 29457
+here. That is a step whose length is not yet the arcade's (lane A), so the pictures from there on are not compared
+with MAME.
 
 Variables for that search (MAME 0.264, found in `basic_1credit` dumps):
 - distance to the pin: word 0x10D4AA (also 0x102CF6), about 4 units per yard; e.g. 1792 at the tee of Germany 1

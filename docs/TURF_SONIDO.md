@@ -633,6 +633,10 @@ encender salían dos huecos:
 - paso 61: el cambio de banco del fix descomprimía 20 ms de aPLib. Ahora `src/kof_main.c` descomprime los dos bancos
   una vez al encender (solo turfmast) y los guarda;
 - paso 65: una carga de paleta por `split_log`. Ahora `src/native/nhw.c` alimenta el sonido allí.
+- la copia de la RAM de respaldo al guardar (64 KB copiados y con hash de una vez: 29,1 ms en el game over de
+  `basic_1credit`, 30,9 ms al final de la ronda de `ne_search`, la cola bajó a 2,8 ms). Ahora `src/kof_save.c` copia un
+  sector cada vez y alimenta entre ellos; el hash fnv1a de comprobación solo existe en los cartuchos de repetición
+  (`KOF_REPLAY`, o `KOF_SAVE_HASH=1`). Después: ningún hueco de más de 26,1 ms en ese game over, cola mínima 6,1 ms.
 
 Medido sobre el código con la cadencia de la recreativa (main a6826c3), en ares:
 
@@ -644,7 +648,8 @@ Medido sobre el código con la cadencia de la recreativa (main a6826c3), en ares
 | `d_button_match` / `match_2p` / `stroke_2p` | 7168 / 4096 / 4096 | 0 / 0 / 0 | 26,0 ms | 2-48 ms |
 | `putt_holein` | 7168 | 0 | 26,0 ms | 2-48 ms |
 | `round_18` (`TF_AIDUMP`) | 4096 | 0 | — | — |
-| `basic_1credit` con guardado, y dos encendidos con FlashRAM | 12800 / 2 × 1500 | 0 | — | — |
+| `basic_1credit` con guardado, y dos encendidos con FlashRAM | 13312 / 2 × 1500 | 0 | 26,1 ms | 6-48 ms |
+| `ne_search`, la ronda entera, con guardado | 93184 | 0 | 30,9 ms (el guardado, antes del arreglo) | 2,8-48 ms |
 
 `TF_AIDUMP` sobre `round_18` (74,5 s de salida) contra la misma grabación de MAME:
 - 79 de 79 órdenes emparejadas con MAME en el mismo cuadro. El valor de cada orden y su cuadro (desfase 219 desde el

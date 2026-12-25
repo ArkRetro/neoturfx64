@@ -403,7 +403,8 @@ $(BUILD_DIR)/src/neogeo_logo.o: CFLAGS += $(if $(KOF_RSP_LOST_TEST),-DKOF_RSP_LO
 $(BUILD_DIR)/src/logo_credit.o: CFLAGS += $(if $(KOF_NO_KICK),-DKOF_NO_KICK)
 # KOF_SAVE_CUT=k (test): the options screen's save stops after the journal's k-th op (src/kof_save.c)
 $(BUILD_DIR)/src/kof_save.o: $(KOF_FLAGS_STAMP)
-$(BUILD_DIR)/src/kof_save.o: CFLAGS += $(if $(KOF_SAVE_CUT),-DKOF_SAVE_CUT=$(KOF_SAVE_CUT))
+# KOF_SAVE_HASH=1 (or any KOF_REPLAY build): "KOF SAVE request" with the copy's fnv1a, to match the next power-on's
+$(BUILD_DIR)/src/kof_save.o: CFLAGS += $(if $(KOF_SAVE_CUT),-DKOF_SAVE_CUT=$(KOF_SAVE_CUT)) $(if $(KOF_SAVE_HASH),-DKOF_SAVE_HASH) $(if $(KOF_REPLAY),-DKOF_REPLAY)
 # the diagnostic build (KOF_DIAG=1, src/diag/diag.h, docs/DIAG_N64.md): kof_debug.c calls src/diag/diag.c; both take
 # the configuration header (KOF_DIAG, KOF_GIT: the commit, "-dirty" with local changes)
 KOF_GIT := $(shell git rev-parse --short HEAD 2>/dev/null)$(shell git diff --quiet HEAD 2>/dev/null || echo -dirty)
@@ -490,7 +491,7 @@ NAT_DIAG = $(NAT_LIVE) $(if $(NAT_ZPROF),-DNAT_ZPROF=$(NAT_ZPROF))$(if $(NAT_ZPR
 $(shell python3 tools/config_h.py $(KOF_CONFIG_H) $(KOF_CFG_DEFS))
 # (the stamp also holds the P1 cartridge's own flags: p1_n64.o and kof_main_p1.o take them, and a p1_n64.o left with
 # the sampler's timer made every later measurement about 50 % slower; docs/P1_SIN_MAQUINA.md P6)
-KOF_STAMP_TEXT = $(KOF_MAIN_FLAGS) | P1 $(P1_PLAY) $(P1_ZPROF) $(P1_ZPROF_MIN) $(P1_ZPROF_CB) $(P1_ZPROF_SH) $(P1_HASH) $(TF_WATCH) $(TF_HOLD) $(KOF_STACKTEST) $(KOF_CRASH_TEST) $(KOF_HWSTRESS) | $(KOF_RSP_LOST_TEST) $(KOF_NO_KICK) $(KOF_SAVE_CUT) $(KOF_RESET_TEST)
+KOF_STAMP_TEXT = $(KOF_MAIN_FLAGS) | P1 $(P1_PLAY) $(P1_ZPROF) $(P1_ZPROF_MIN) $(P1_ZPROF_CB) $(P1_ZPROF_SH) $(P1_HASH) $(TF_WATCH) $(TF_HOLD) $(KOF_SAVE_HASH) $(KOF_STACKTEST) $(KOF_CRASH_TEST) $(KOF_HWSTRESS) | $(KOF_RSP_LOST_TEST) $(KOF_NO_KICK) $(KOF_SAVE_CUT) $(KOF_RESET_TEST)
 $(shell mkdir -p $(BUILD_DIR)/kof98; echo '$(KOF_STAMP_TEXT)' | cmp -s - $(KOF_FLAGS_STAMP) || echo '$(KOF_STAMP_TEXT)' > $(KOF_FLAGS_STAMP))
 $(shell mkdir -p $(BUILD_DIR)/native; echo '$(NAT_OPT) $(NAT_DIAG) $(RECOMP_OPT) $(NAT_GREG_CFLAGS)' | cmp -s - $(NAT_FLAGS_STAMP) || echo '$(NAT_OPT) $(NAT_DIAG) $(RECOMP_OPT) $(NAT_GREG_CFLAGS)' > $(NAT_FLAGS_STAMP))
 ifneq ($(NAT_OVL_SRCS),)

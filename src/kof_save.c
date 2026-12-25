@@ -1,3 +1,4 @@
+#include "native/feed_poll.h"
 #include <libdragon.h>
 #include <string.h>
 #include "kof_save.h"
@@ -182,16 +183,21 @@ void kof_save_start(const uint8_t *sram) {
 }
 
 static void take_copy(const uint8_t *sram) {
-    memcpy(snap, sram, sizeof snap);
-    for (unsigned s = 0; s < NSECTOR; s++) {
+    for (unsigned s = 0; s < NSECTOR; s++) {   /* (a sector at a time, the sound fed between: src/native/feed_poll.h) */
+        p1_feed_poll(); memcpy(snap + s * SECTOR, sram + s * SECTOR, SECTOR); p1_feed_poll();
         uint32_t h = hash(snap + s * SECTOR);
         if (h != flash_hash[s]) { dirty |= (uint8_t)(1u << s); flash_hash[s] = h; }
     }
 }
 /* the copy's hash as kof_main.c's "KOF SAVE backup RAM ... fnv1a" at the next power-on: the two must match (ms, at a request only) */
-static uint32_t fnv_all(void) { uint32_t h = 2166136261u; for (unsigned i = 0; i < sizeof snap; i++) h = (h ^ snap[i]) * 16777619u; return h; }
+#if defined(KOF_REPLAY) || defined(KOF_SAVE_HASH)   /* (development builds: one more pass over the 64 KB) */
+static uint32_t fnv_all(void) { uint32_t h = 2166136261u; for (unsigned i = 0; i < sizeof snap; i++) { if (!(i & (SECTOR - 1))) p1_feed_poll(); h = (h ^ snap[i]) * 16777619u; } return h; }
+#define REQ_LOG() debugf("KOF SAVE request: sectors %x fnv1a %08lx\n", dirty, (unsigned long)fnv_all())
+#else
+#define REQ_LOG() debugf("KOF SAVE request: sectors %x\n", dirty)
+#endif
 void kof_save_request(const uint8_t *sram) {
-    if (job_step == 0 && !dirty) { take_copy(sram); debugf("KOF SAVE request: sectors %x fnv1a %08lx\n", dirty, (unsigned long)fnv_all()); }
+    if (job_step == 0 && !dirty) { take_copy(sram); REQ_LOG(); }
     else requested = true;
 }
 
@@ -199,7 +205,7 @@ static bool flash_busy(void) { return (io_read(FLASH_DATA) & 3) != 0; }
 
 void kof_save_frame(const uint8_t *sram) {
     if (job_step == 0) {
-        if (!dirty && requested) { requested = false; take_copy(sram); debugf("KOF SAVE request: sectors %x fnv1a %08lx\n", dirty, (unsigned long)fnv_all()); }
+        if (!dirty && requested) { requested = false; take_copy(sram); REQ_LOG(); }
         job_sector = 0;
         while (job_sector < NSECTOR && !(dirty >> job_sector & 1)) job_sector++;
         if (job_sector == NSECTOR) return;
