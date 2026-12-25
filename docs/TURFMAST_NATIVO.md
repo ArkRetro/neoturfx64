@@ -119,8 +119,17 @@ En el cartucho (ares, con sonido): la RAM, la VRAM y la paleta iguales a las del
 VBlanks) de dos partidas. En la de `chain_hole1`, los VBlanks 1024 a 8192 duran 7178 VI (7168 sería exacto), y el búfer de audio no baja de 58 ms.
 
 **Sin comprobar contra MAME:** el resto de `round_18` (del VBlank 23244 en adelante, solo en el anfitrión), los finales, y lo que no
-jueguen esas partidas. En consola, nada. Con las respuestas de sonido propias (`--own-replies`, snd_proto.c) la demostración va un VBlank
-adelantada desde el 1105; sin investigar.
+jueguen esas partidas. En consola, nada.
+
+### Las respuestas de sonido
+
+Las da `snd_proto.c` con las marcas de cada canción (`tools/turf_replies.py`). La orden y la lectura (0x803F6, una vez por paso)
+llevan su hora dentro del cuadro (p1hw.c `snd_now`, native68k.py `STAMP`), que sale de la misma cuenta de ciclos y cae de 10 a 45 ciclos antes que en la
+captura en casi todas. Con las dos en el VBlank, la segunda marca de la canción 30 llegaba un cuadro antes (VBlank 1105 de la demostración).
+Con las respuestas propias (`--own-replies`) `chain_hole1` es igual en todos sus VBlanks, y `chain_boot` hasta el 1687.
+
+Ahí queda un cuadro: la octava marca de la canción 30 llega en MAME al menos 1,6 ms después que en la tabla, porque suena a la vez el efecto 1023
+y el driver pierde ticks (`docs/TURF_SONIDO.md`, §4). La tabla es de la canción sola; quitarlo pide la carga del Z80. No se ajusta a ojo.
 
 ### Coste en el juego normal
 
@@ -149,4 +158,4 @@ Sus repositorios son otros y no se ha tocado ni ejecutado nada en ellos.
 ## Pendiente
 
 * Lo que falta por comprobar de los pasos largos (arriba, "Sin comprobar contra MAME").
-* La demostración con las respuestas de sonido propias: un VBlank adelantada desde el 1105 (arriba).
+* Las marcas de una canción con efectos a la vez: hasta un cuadro antes que en la recreativa ("Las respuestas de sonido").

@@ -221,6 +221,25 @@ uint32_t p1_irq2_late(uint32_t pc) {   /* the next firing of this frame, its han
 static void irq2_dpv(void) { dpv_ctrl = NEO.irq2ctrl; dpv_period = 2 * ((uint64_t)d_counter + 1); irq2_k = 0; }
 #endif
 __attribute__((weak)) void p3_sound_cmd(uint8_t cmd) { (void)cmd; }
+#if defined GAME_TURFMAST
+/* the time of the game's own command and reply accesses (0x803F6: the sound queue, once a step), inside the frame: a
+ * song's marks come by its command's cycle and are seen by the read's (up to a frame early with both at the VBlank).
+ * The count of its functions (tools/turfmast_long.txt; every step runs the ones before it) gives it: R.ileft is what was
+ * left to the VBlank at the instruction's start (tools/native68k.py STAMP). Any other access (the BIOS's): p1_now */
+extern uint32_t nat_acc;
+static uint64_t snd_now(void) {
+    const uint32_t pc = M68K_IPC() & 0xffffff;
+    if ((pc != 0x80412u && pc != 0x80434u && pc != 0x80408u) || R.ileft > (int32_t)P1_FRAME_CYCLES) return p1_now;
+    const uint64_t t = p1_vb_next - (int64_t)(R.ileft + long_gap) + (nat_acc & 0xffu) - 1;
+#ifndef P1_NHW
+    static FILE *f; static int o; if (!o++ && getenv("P1_SNDT")) f = fopen(getenv("P1_SNDT"), "w");
+    if (f) fprintf(f, "%u %x %u\n", p1_steps, (unsigned)pc, (unsigned)(t % P1_FRAME_CYCLES));
+#endif
+    return t > p1_now ? t : p1_now;
+}
+#else
+#define snd_now() p1_now
+#endif
 int p1_reply_rec = -1;
 static uint8_t reply_r(void) {
     if (!p1_clock) return p1_reply;
@@ -229,12 +248,12 @@ static uint8_t reply_r(void) {
 #endif
     uint64_t t = sndp_wait();
     if (t != SNDP_NEVER && t > p1_now) p1_now = t;
-    sndp_advance(p1_now);
+    sndp_advance(snd_now());
     return sndp_reply();
 }
 static void snd_w(uint8_t cmd) {
     if (p1_nsnd < P1_SND_MAX) { p1_snd[p1_nsnd].step = P1_GSTEP(); p1_snd[p1_nsnd].cmd = cmd; p1_nsnd++; }
-    if (p1_clock) sndp_latch(p1_now, cmd);
+    if (p1_clock) sndp_latch(snd_now(), cmd);
     p3_sound_cmd(cmd);
 }
 static void cal_w(uint32_t a, uint16_t d, uint16_t m) {

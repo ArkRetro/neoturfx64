@@ -802,8 +802,11 @@ def long_fns():
     f = Path(__file__).resolve().parent / f'{GAME}_long.txt'
     return {int(l.split()[0], 16) for l in open(f) if l.strip() and l[0] != '#'} if f.exists() else set()
 LONG = None
+# ... of them, those whose bus accesses carry the count at their instruction's start (il_, R.ileft): turfmast 0x803F6, the
+# game's sound commands and replies (src/native/p1hw.c snd_now)
+STAMP = {'turfmast': {0x803f6}}
 CP_NT = re.compile(r'  if \(__builtin_expect\(g_left <= (-?\d+), 0\)\) \{ (?:g_left \+= (\d+); )?(.*)$')
-def notime_long(res):
+def notime_long(res, e):
     out = []; pcs = []
     for ln in res:
         m = re.match(r'\s*static const uint32_t cps_\[\d+\] NAT_TAB = \{([^}]*)\}', ln)
@@ -814,7 +817,7 @@ def notime_long(res):
             out.append(f'  NAT_LCK({int(m.group(2) or 0)}, {pcs[k]});'); continue
         if NT_DROP.match(ln): continue
         if '\nCPX_:' in ln: out.append('  SPILL_ALL return;\nCPX_: (void)k_; SPILL_ALL return;'); continue
-        ln = re.sub(r'const int32_t il_ = g_left \+ (-?\d+);', r'const int32_t il_ = g_cyc + (\1);' if CYCPROF else 'const int32_t il_ = 0;', ln)
+        ln = re.sub(r'const int32_t il_ = g_left \+ (-?\d+);', r'const int32_t il_ = g_cyc + (\1);' if CYCPROF or e in STAMP.get(GAME, ()) else 'const int32_t il_ = 0;', ln)
         ln = re.sub(r'\bg_left -= ', 'g_cyc -= ', ln)
         if 'g_left' in ln: raise SystemExit(f'NATIVE_NOTIME: a use of g_left left: {ln.strip()[:160]}')
         out.append(ln)
@@ -826,7 +829,7 @@ def notime(res, timed=False, e=0):
     global LONG
     if LONG is None: LONG = long_fns()
     if CYCPROF: res = [ln if '  if (0) { X_' in ln else re.sub(r'\bg_left -= ([^;]*);', rf'g_left -= \1; P1_CYC(\1, 0x{e:x}u);', ln) for ln in res]
-    if (CYCPROF or e in LONG) and not timed: return notime_long(res)
+    if (CYCPROF or e in LONG) and not timed: return notime_long(res, e)
     out = []
     for ln in res:
         if NT_DROP.match(ln): continue
