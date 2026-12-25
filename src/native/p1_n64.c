@@ -195,13 +195,19 @@ static uint32_t vi_end, step_t0, p2_snd_ticks, p2_snd_max, p2_snd_wait, p2_step_
 /* make pulstar-p1.z64 P1_PLAY=1 KOF_CRASH_TEST=n: the stop n at step 400 (src/kof_crash.c's check) */
 static __attribute__((noinline)) uint32_t crash_deep(uint32_t n) { volatile uint32_t b[64]; b[n & 63] = n; if (n == 0x7fffffff) return 0; return crash_deep(n + 1) + b[n & 63]; }
 static __attribute__((noinline)) void crash_test(void) {
+#ifndef GAME_TURFMAST
     extern void nat_fatal(const char *, uint32_t);
+#endif
     switch (KOF_CRASH_TEST) {
     case 1: assertf(0, "test of an assertion %d", 1); break;
     case 2: { volatile uint32_t a = 0x11; *(volatile uint32_t *)a = 1; break; }
     case 3: for (;;) __asm__ volatile(""); break;
     case 4: kof_crashf("P1: test of an error"); break;
+#ifdef GAME_TURFMAST
+    case 5: nat_run(0x8656); break;   /* (a table: no function there, as an unknown target of a JMP (An)) */
+#else
     case 5: nat_fatal("test of the native code", 0x1234); break;
+#endif
     case 6: abort(); break;
     case 7: rsp_crashf("test of the RSP"); break;
     case 8: { volatile uint32_t a = 0; ((void (*)(void))a)(); break; }

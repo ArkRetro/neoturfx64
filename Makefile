@@ -908,7 +908,7 @@ $(BUILD_DIR)/p1/commit: FORCE_COMMIT   # (the commit's name on that screen: a ne
 .PHONY: FORCE_COMMIT
 $(BUILD_DIR)/p1/kof_crash.o: src/kof_crash.c src/kof_crash.h $(BUILD_DIR)/p1/commit
 	@mkdir -p $(dir $@)
-	$(N64_CC) $(N64_CFLAGS) '-DKOF_GIT="$(KOF_GIT)"' -Isrc -Itools/recomp -c -o $@ $<
+	$(N64_CC) $(N64_CFLAGS) '-DKOF_GIT="$(KOF_GIT)"' $(if $(filter turfmast,$(GAME)),'-DKOF_CRASH_NAME="TURF X64"') -Isrc -Itools/recomp -c -o $@ $<
 $(BUILD_DIR)/p1/p1_n64.o: src/native/p1_n64.c src/native/p1hw.h src/native/nhw.h src/neo/neo_hw.h $(KOF_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) -DP1_NHW -DGAME_$(GAME_UC) $(if $(P1_PLAY),-DP1_PLAY) $(if $(P1_SND),-DP1_SND=0x$(P1_SND)) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(P1_ZPROF),-DP1_ZPROF=$(P1_ZPROF)) $(if $(P1_ZPROF_MIN),-DP1_ZPROF_MIN=$(P1_ZPROF_MIN)) $(if $(P1_ZPROF_CB),-DP1_ZPROF_CB=1) $(if $(P1_ZPROF_SH),-DP1_ZPROF_SH=$(P1_ZPROF_SH)) $(if $(P1_HASH),-DP1_HASH) $(if $(P1_DELAY),-DP1_DELAY_US=$(word 1,$(P1_DELAY)) -DP1_DELAY_FROM=$(word 2,$(P1_DELAY)) -DP1_DELAY_TO=$(word 3,$(P1_DELAY))) -Isrc -Itools/recomp -c -o $@ $<
