@@ -1147,7 +1147,15 @@ static const uint8_t *zoomy; static uint8_t *fix; static int fix_bank = -1; stat
 #define FIX_BANK_BYTES (4096 * 32)
 /* rom:/fix.blk: the two banks, each compressed on its own (src/blk_pack.h), decoded in place in fix */
 static blk_pack_t fix_blk;
+#ifdef GAME_TURFMAST
+/* turfmast: both banks decoded once at power-on and kept (256 KB): a switch of fix source in play (the BIOS's and the
+ * cartridge's, step 61 of the boot) is then a pointer, not a 20 ms decode with no sound fed (docs/TURF_SONIDO.md) */
+static uint8_t *fix_res[2];
+#endif
 static void fix_read(int b) {
+#ifdef GAME_TURFMAST
+    if (fix_res[b]) { fix = fix_res[b]; fix_bank = b; return; }
+#endif
     if (!blk_read_inplace(&fix_blk, (uint32_t)b, fix)) fail("fix.blk", (uint32_t)b);
     data_cache_hit_writeback(fix, FIX_BANK_BYTES);
     fix_bank = b;
@@ -3161,7 +3169,13 @@ int main(void) {
     { const uint8_t *l = load("palette_lut.bin", NULL); memcpy(lut, l, sizeof lut); free((void *)l); }
     mem_step("lut");
     for (int s = 0; s < 2; s++) {
+#ifdef GAME_TURFMAST
+        if (s) { fix = memalign(16, blk_inplace_bytes(&fix_blk)); if (!fix) fail("memory", FIX_BANK_BYTES); }
+#endif
         fix_read(s);
+#ifdef GAME_TURFMAST
+        fix_res[s] = fix;
+#endif
         for (int c = 0; c < 4096; c++) {
             int z = 1; for (int i = 0; i < 32; i++) if (fix[c * 32 + i]) { z = 0; break; }
             if (z) blank[s][c >> 3] |= (uint8_t)(1 << (c & 7));

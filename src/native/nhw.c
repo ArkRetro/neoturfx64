@@ -12,6 +12,7 @@
  * neo_sched.c) in the native build. */
 #include <string.h>
 #include "nhw.h"
+#include "feed_poll.h"
 #include "../neo/neo_hw.h"
 #include "../neo/neo_sched.h"
 #include "../neo/upd4990a.h"
@@ -682,6 +683,7 @@ void nhw_frame_state(lspc_state_t *st) {
 void (*nhw_frame_split)(int line, int nw);
 void (*nhw_fatal)(const char *what, uint32_t a);
 static bool split_log(void) {
+    p1_feed_poll();   /* (src/native/feed_poll.h: the log full in a long step, a boot's palette load: the sound fed) */
 #ifdef NHW_LIVE
     /* live VRAM: the renderer builds and colours the rows MAME has drawn by now (nhw_frame_split), then their
      * VRAM and palette entries go (the latch and mode entries stay: the bank, shadow and auto-animation by line) */

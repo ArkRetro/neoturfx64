@@ -534,6 +534,7 @@ static void write16(uint32_t a, uint16_t d, uint16_t m) {
     if (a >= 0xd00000 && a < 0xe00000) {
         if (!(NEO.latch & 0x40)) return;
         uint8_t *p = NEO.sram + (a & 0xffff);
+        if ((a & 0xffff) - NEO.slot_lo < NEO.slot_hi - NEO.slot_lo) NEO.sram_slot_w = 1;   /* (the save, src/kof_save_watch.h: as nhw.c's) */
         if (m & 0xff00) p[0] = (uint8_t)(d >> 8);
         if (m & 0x00ff) p[1] = (uint8_t)d;
         return;

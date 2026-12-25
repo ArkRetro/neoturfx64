@@ -193,11 +193,12 @@ extern uint32_t p1_irq2_n;
  * kicks (src/native/p1hw.c KICK_POLL), at most every 4 ms; p3_sound_update mixes only once 8 ms are due */
 extern uint32_t p1_kick_next; extern void (*p1_kick_poll)(void);
 static uint32_t kick_snd;   /* (ticks: the mixing done inside steps, since the last line) */
+void *tf_feed_ra;   /* (turf_sound.c TF_SNDLOG: who fed last) */
 static void kick_feed(void) {
     static bool in;   /* (not from inside itself: a load the mixing would cause) */
     uint32_t t = TICKS_READ(); p1_kick_next = t + TICKS_FROM_MS(4);
     if (in) return;
-    in = true; p3_sound_update(); in = false; kick_snd += TICKS_READ() - t;
+    in = true; tf_feed_ra = __builtin_return_address(0); p3_sound_update(); in = false; kick_snd += TICKS_READ() - t;
 }
 uint32_t p1_play_snd, p1_play_wait;   /* (ticks, since power-on: the sound's update and the wait for the VI, kof_main.c frame_cb) */
 static uint32_t vi_end, step_t0, p2_snd_ticks, p2_snd_max, p2_snd_wait, p2_step_ticks, p2_step_max, p2_step_max_at, p2_late, p2_nsteps;
@@ -239,7 +240,12 @@ extern void *interrupt_exception_frame;   /* (libdragon's inthandler.S: the inte
 static volatile uint32_t lp_n, lp_t0; static volatile bool lp_in; static uint32_t lp_pc[1024], lp_ra[1024];
 static void lp_tick(int ovfl) {
     (void)ovfl;
+#if TF_LPROF == 2   /* (make TF_LPROF=2: while the sound has not been fed for 12 ms, wherever that is: src/audio/turf_sound.c tf_feed_t) */
+    extern volatile uint32_t tf_feed_t;
+    if (TICKS_READ() - tf_feed_t < TICKS_FROM_MS(12) || lp_n >= 1024 || !interrupt_exception_frame) return;
+#else
     if (!lp_in || TICKS_READ() - lp_t0 < TICKS_FROM_MS(25) || lp_n >= 1024 || !interrupt_exception_frame) return;
+#endif
     const reg_block_t *f = (const reg_block_t *)((const char *)interrupt_exception_frame + 32);   /* (inthandler.S: STACK_GPR) */ lp_pc[lp_n] = f->epc; lp_ra[lp_n] = (uint32_t)f->gpr[31]; lp_n++;
 }
 static void lp_end(uint32_t j) {
@@ -274,6 +280,10 @@ static void play_vblank(uint32_t j) {
 #endif
 #ifdef KOF_CRASH_TEST
     if (j == 400) crash_test();
+#endif
+#ifdef TF_WATCH   /* make TF_WATCH=1: "KOF WATCH step address value" when one of these bytes changes (p1boot's P1_WATCH, docs/TURF_CAPTURAS.md) */
+    {   static const uint16_t wa[] = {0xfdb6, 0xfdb7, 0x2eba, 0x7006, 0x2ea6}; static int16_t wv[5] = {-1, -1, -1, -1, -1};
+        for (int i = 0; i < 5; i++) if (NEO.ram[wa[i]] != wv[i]) { wv[i] = NEO.ram[wa[i]]; debugf("KOF WATCH %lu %06x %02x\n", (unsigned long)j, 0x100000u | wa[i], (unsigned)wv[i]); } }
 #endif
 #ifdef KOF_STACKTEST
     if (!(j & 255)) debugf("KOF STACK used=%lu of 65536 step=%lu\n", (unsigned long)stacktest_used(), (unsigned long)j);
