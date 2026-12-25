@@ -167,7 +167,7 @@ This is match_join with P1's D held 40 frames at 6080, 6380 and 7020, and P2's D
 Nothing changes on screen.
 The read at 0xF4CC (match play with D held) never runs, and 0x10D4BC does not change.
 
-## ne_search: a full round in the top 5 (host search; cartridge only, MAME diverges)
+## ne_search: a full round in the top 5 (host search; MAME follows it)
 
 Name entry needs a top-5 score on BEST SCORE (the 5th entry is +4 over 18 holes); `round_18` ends 32nd.
 
@@ -189,10 +189,13 @@ On the cartridge (ares, 83500 steps, 48 min): the same save request, fnv1a 3d798
 74300 (TRIPLE BOGEY on 18), 75200 (FINAL ROUND leaderboard), 76200 (PLAYER 1 3rd PLACE), 77200 (the ending's
 sunset), then the title's countdown and a new game.
 
-MAME does not follow it: the first difference is at interrupt 28904 (`tools/turf_vb.py` on a `probe_vb.lua` capture:
-MAME waits at 0xD59C, the host is inside a step at 0x5C0), and the stroke 2 aim at frame 29458 there comes at 29457
-here. That is a step whose length is not yet the arcade's (lane A), so the pictures from there on are not compared
-with MAME.
+MAME follows it to the end with the count of today: `tools/turf_vb.py` on a `probe_vb.lua` capture of it (84000 frames, the port's own
+sound replies): 83244 VBlanks, 0x102E55 the same in all, 2094 of them inside a step here and there. `round_18` the same way: 51244 and
+2079, its command 1196 (MAME frame 47683) in them. The difference first seen at interrupt 28904 is gone, and that build is no longer
+there to repeat it: the step before that VBlank ends 57 cycles before it, so any routine left out of the count moves it. The list of the
+first version had 877 functions and that of d7befde has 1441; today's code with the list of 877 has 642 of the 1165 VBlanks inside
+steps up to there. The routines still outside the list (1487 of 2928) are those no capture or random game has run: one of them inside a
+long step would shorten it (Pulstar's list is `all`, which has no such gap; here its size in memory is still to be measured).
 
 Variables for that search (MAME 0.264, found in `basic_1credit` dumps):
 - distance to the pin: word 0x10D4AA (also 0x102CF6), about 4 units per yard; e.g. 1792 at the tee of Germany 1
