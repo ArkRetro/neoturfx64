@@ -4,6 +4,58 @@ La asignación es una decisión del port, una por juego: las macros `PAD_NEO_A`�
 `src/kof_main.c` (`read_pads`), elegidas con `GAME_<JUEGO>` (Makefile `GAME_DEFS`: `-DGAME_PULSTAR`,
 `-DGAME_KOF98`). Los bits llegan a los puertos del 68000 sin búfer ni latencia añadida.
 
+## Neo Turf Masters (`turfmast.z64`): propuesta, carril C (pendiente de que corra el cartucho)
+
+### Qué hace cada botón (pantalla «HOW TO PLAY» del juego en MAME 0.264 y código de 200-p1)
+
+La pantalla de instrucciones (PLAY MANUAL = ON, tras START: captura en el cuadro 1620-3060 de la sesión
+`w1400 $ w100 S`) dice, en este orden:
+
+| Neo Geo | Texto del juego | Lectura en el código |
+|---|---|---|
+| Palanca izquierda / derecha | «Lever left/right to direct shot.» | |
+| Palanca arriba / abajo | «Lever up/down to club selection.» | |
+| B / C | «Button B/C for hook/slice.» (B gancho, C efecto cortado) | |
+| A | «Push button A twice for shot.» «First push for power.» «Second push for height.» «Shot in the Redzone becomes miss stroke.» | |
+| D | (la pantalla no lo nombra) | bit 7 de 0x10D514 (copia del 0x10FD96 de la BIOS, 0x601B6 ← 0x85092): 0xE76E, 0xF4CC (si 0x102EBA = 2), 0x6B874; qué hace en cada sitio, pendiente |
+| START | empezar; P2 con crédito durante la partida de P1: «P2: FOR MATCH VS. P1» (match play) | la BIOS; el juego no lee START en partida |
+| SELECT | pausa del juego solo en modo doméstico | 0xD8EA (llamada en 0xD5C2 por cuadro): si 0x10FD82 = 0 (AES), 0x102EA6 ≠ 0 y el flanco de 0x10FDAD & 0x0A (SELECT de P1 / P2) es de un jugador con estado 1 (0x10FDB6 / 0x10FDB7), conmuta 0x102EA4 y el sonido 0x102E; en el MVS (0x10FD82 ≠ 0) nunca se ejecuta |
+
+En MAME, D y START a mitad de hoyo con un solo jugador (cuadros 4790-5100 de la misma sesión) no cambian la imagen.
+
+### Mapa propuesto (mismo patrón que Pulstar)
+
+| N64 | Neo Geo | En Neo Turf Masters |
+|---|---|---|
+| Cruceta | palanca | dirección del golpe (izq./der.), palo (arriba/abajo) |
+| A | A | golpe: potencia y altura (dos pulsaciones) |
+| B | B | gancho (hook) |
+| C izquierdo | C | efecto cortado (slice) |
+| C abajo | D | lo que lea el juego (ver tabla) |
+| C derecho | moneda | |
+| START | START | empezar; P2: unirse para match play; en partida, pausa del port (abajo) |
+| L+R | — | panel del port |
+
+Dos jugadores: mando 1 → P1, mando 2 → P2, como en Pulstar. En **alternate play** (los dos empiezan juntos) cada
+uno golpea con su mando en su turno: el juego elige el jugador en turno, el port no. En **match play** P2 entra con
+START (y crédito) a mitad de la partida de P1.
+
+### Pausa con START (port): condición «jugando» de este juego
+
+Se usa la condición del propio juego para su pausa doméstica (0xD8EA), sin escribir en su RAM:
+`0x102EA6 ≠ 0` (lo pone a 0xFF 0xD9E2, llamado desde 0x54CF6 y 0x6DB74 si 0x102EBB = 0; lo borran 0xD9D4/0xD9EC,
+llamados desde 0xD68E, 0xE83A, 0xE920, 0xEB94, 0xEBC0, 0xEF7E, 0x58294) **y** el estado del jugador que pulsa START
+vale 1 (`0x10FDB6` P1, `0x10FDB7` P2). El START de un jugador que no juega no se intercepta, para que llegue a la
+BIOS (P2 uniéndose en match play). Lo demás, igual que la pausa de Pulstar (`p1_pause_begin`/`p1_pause_end`, máscara
+del bit de START en 0x380000). Falta: probarlo cuando el cartucho del carril A corra.
+
+### Backup RAM de este juego
+
+Cabecera: 0x10E = 0x00100000 y 0x112 = 0x00D4, de modo que la BIOS guarda en la backup RAM 0xD4 bytes de la RAM de
+trabajo desde 0x100000 (récords del juego) en el área de su ranura; la contabilidad (monedas, partidas) es de la BIOS.
+El diario de FlashRAM guarda los 64 KB enteros, así que no hace falta nada propio del juego. Las opciones (soft DIP)
+quedan en 0xD00220-0xD0022F (abajo).
+
 ## Pulstar (`pulstar.z64`)
 
 ### Qué entradas lee el juego (089-p1, comprobado en MAME 0.264)
@@ -257,6 +309,14 @@ hardware (`src/neo/`), sin búfer ni latencia añadida; las ventanas de entrada
 de los movimientos son las del programa original.
 
 ## Opciones del juego (soft DIP) y FlashRAM (cartuchos de juego: `pulstar.z64`, `kof98-native.z64`)
+
+**Neo Turf Masters** (tabla 0xDF64): además de las 10 opciones, un tiempo (TIME, 0:30) y un contador (HOLE(1st), 3),
+que la pantalla edita con los pasos y rangos de la BIOS (sp-s2.sp1 0xC1A3A4-0xC1A4BE): minutos 00-29 y segundos
+00-59 en BCD, con vuelta, saltando 00:00; HOLE(1st) 1-99. Ocho filas por página como el menú de la BIOS (2 páginas). En
+la fila del tiempo, izquierda/derecha cambian entre minutos y segundos y A/B suman/restan (como la BIOS); en el resto,
+la cruceta y A/B como siempre. Los 16 bytes van a 0xD00220. Comprobado: los mismos cambios (TIME 1:32, HOLE(1st) 5,
+HOLE(cont) 4, DIFFICULTY 5, LANGUAGE SPANISH) en el menú de la BIOS de MAME 0.264 dejan en la backup RAM
+`01 32 ff ff 05 ff 03 00 01 01 04 00 00 00 00 01`, idéntico a lo que la pantalla del port guarda en ares.
 
 La pantalla de opciones sale en cada encendido, después del logo NEOGEO y
 antes de que arranque el 68000, como el menú de opciones de Metal Slug X64
