@@ -35,6 +35,7 @@ static const uint8_t *z_sm1, *z_m1;
  * size - 1 (kof98's 256 KB m1: 0x3ffff; pulstar's 128 KB 089-m1: 0x1ffff) */
 uint32_t hwz80_m1_mask = 0x3ffff;
 static uint8_t z_ram[0x800];
+const uint8_t *hwz80_ram(void) { return z_ram; }   /* F800-FFFF, for tools/recomp/z80ymlog.c */
 static uint32_t z_bank[4];
 static const uint16_t winbase[4] = {0xf000, 0xe000, 0xc000, 0x8000};
 static int z_cart;                        /* audio_main: 0 sm1, 1 m1 */

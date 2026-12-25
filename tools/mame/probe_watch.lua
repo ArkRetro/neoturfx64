@@ -47,6 +47,14 @@ for a in (os.getenv('KOF_RTAP') or ''):gmatch('%x+') do
     end
   end)
 end
+-- KOF_LATCH=1: every byte the 68000 writes to the sound latch (0x320000), as "frame pc byte" in latch.txt
+local ltap, llog
+if os.getenv('KOF_LATCH') == '1' then
+  llog = io.open(out .. '/latch.txt', 'w')
+  ltap = sp:install_write_tap(0x320000, 0x320001, 'latch', function(offset, data, mask)
+    if offset == 0x320000 and (mask & 0xff00) ~= 0 then llog:write(string.format('%d %06x %02x\n', frame, pcst.value, (data >> 8) & 0xff)) end
+  end)
+end
 local dw = {}
 for x in (os.getenv('KOF_DUMP') or ''):gmatch('%d+') do dw[#dw + 1] = tonumber(x) end
 local dump = dw[3] and io.open(out .. '/ram.bin', 'wb')
@@ -54,6 +62,7 @@ local function snap(kind) screen:snapshot(string.format('%s/%s_%06d.png', out, k
 emu.register_frame_done(function()
   frame = frame + 1
   for _, t in ipairs(rtaps) do t:reinstall() end
+  if ltap then ltap:reinstall() end
   local changed = false
   for _, a in ipairs(watch) do
     local v = sp:read_u8(a)
@@ -74,7 +83,7 @@ emu.register_frame_done(function()
     local e = inev[ii]; assert(ports[e[2]].fields[e[3]], e[3]):set_value(e[4]); ii = ii + 1
   end
   if frame >= last then
-    log:close(); if dump then dump:close() end
+    log:close(); if dump then dump:close() end; if llog then llog:close() end
     if rlog then for k, r in pairs(runs) do rflush(k, r) end; rlog:close() end
     manager.machine:exit()
   end

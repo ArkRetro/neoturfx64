@@ -40,35 +40,40 @@ Dos jugadores: mando 1 → P1, mando 2 → P2, como en Pulstar. En **alternate p
 uno golpea con su mando en su turno: el juego elige el jugador en turno, el port no. En **match play** P2 entra con
 START (y crédito) a mitad de la partida de P1.
 
-### Pausa con START (port): condición «jugando» de este juego
+### Pausa con START (port): condición «jugando un hoyo»
 
-Se usa la condición del propio juego para su pausa doméstica (0xD8EA), sin escribir en su RAM:
-`0x102EA6 ≠ 0` (lo pone a 0xFF 0xD9E2, llamado desde 0x54CF6 y 0x6DB74 si 0x102EBB = 0; lo borran 0xD9D4/0xD9EC,
-llamados desde 0xD68E, 0xE83A, 0xE920, 0xEB94, 0xEBC0, 0xEF7E, 0x58294) **y** el estado del jugador que pulsa START
-vale 1 (`0x10FDB6` P1, `0x10FDB7` P2). El START de un jugador que no juega no se intercepta, para que llegue a la
-BIOS (P2 uniéndose en match play). Lo demás, igual que la pausa de Pulstar (`p1_pause_begin`/`p1_pause_end`, máscara
-del bit de START en 0x380000).
+La pausa es la congelación propia del port, no la pausa doméstica del juego (0xD8EA, SELECT, solo AES). Condición,
+leída cada cuadro sin escribir en la RAM del juego:
 
-Comprobado en MAME 0.264 con los guiones de `build/cap/turf_inputs` (tabla en su `FRAMES.md`), leyendo las dos
-variables en cada cuadro (`tools/mame/probe_watch.lua`, sin escribir en la RAM):
+* `hoyo` = bit 4 de **0x10EBBE**. El juego lo pone (0x15) al empezar el hoyo, en 0x582F0 y 0x5847A, y lo quita (0x05)
+  al pasar a la pantalla de resultado del hoyo y en todas las demás escenas (0xE590, 0xE698, 0xE7C6, 0xE822, 0xE914,
+  0xE9AC, 0xEA2C, 0xEA72, 0xEB40, 0xEC10, 0xECCA, 0xEDBE, 0xEE82, 0xEF86, 0x6B894, 0x6CFF6, 0x6D4B2; 0x0A en 0x7FB54).
+  Los demás bits los leen 0x6A14C-0x6A396 (máscara de control).
+* `apuntado`: un cerrojo del port. Se pone cuando 0x102EA6 pasa de 0 a distinto de 0 con `hoyo` activo (primer
+  «apuntando» del hoyo) y se quita cuando `hoyo` se apaga. Sirve para dejar fuera la presentación del hoyo (el
+  rótulo «PLAYER 1 TEE SHOT» ya tiene `hoyo` activo).
+* START del jugador p pausa si `hoyo && apuntado && estado[p] == 1` (0x10FDB6 / 0x10FDB7). Si no, el START pasa a la
+  BIOS sin tocar.
 
-| Pantalla | 0x102EA6 | Estado | ¿Pausa? |
-|---|---|---|---|
-| HOW TO PLAY, selección de juego, golfista y campo, título, FINAL DAY START, mapa del hoyo | 0 | 1 | no |
-| Apuntando (cada golpe, también el putt) | FF | 1 | sí |
-| Vuelo y rodada de la bola, mensajes FAIRWAY / BUNKER / O.B. / +1 STROKE PENALTY, agua, cuando sigue otro golpe | 0 (desde el golpe, al subir 0x107006) | 1 | no |
-| Turno del rival en match play (`match_join` 5210, `match_2p`) | FF | 1 y 1 | sí (con el START de cualquiera de los dos) |
-| El último golpe de un hoyo y lo que sigue (0x107006 ya no sube y 0x102EA6 no se borra: `basic_1credit` 6276-7194, golpe al búnker y abandono): vuelo, bola en el hoyo, «DOUBLE BOGEY», reacción, «-n HOLE / REST n HOLE», «You must give up» | FF (hasta la clasificación: 6675 en `putt_holein`) | 1 | sí, como la pausa doméstica del juego |
-| Cuenta atrás de continuación | FF | 2 | no |
-| Tras continuar, hasta el hoyo siguiente (`round_18` 12603-12810) | FF | 1 | sí |
-| Fin de la ronda: «You have finished the final round» (81900-82200) | FF | 1 | sí |
-| Clasificación, tarjeta, puesto, BEST SCORE, GAME OVER (82202-83836) | 0 | 1, luego 0 | no |
-| Game over sin créditos | 0 desde 12339 | 3, luego 0 | no |
-| Atracción | 0 | 0 | no |
+Corrección de lo anterior: 0x102EA6 no se borra al golpear. Sigue a 0xFF durante el vuelo y los mensajes, y solo baja
+unos 110 cuadros en el cambio al golpe siguiente (rótulo «PLAYER 1 nTH SHOT» o cambio de jugador). Por eso no vale
+solo, y el cerrojo cubre esos huecos.
 
-El START de P2 para unirse llega a la BIOS mientras P1 apunta (`match_join`: en el cuadro 3416 el flanco de
-0x10FDAD bit 2, P2 pasa a estado 1, 0x102EBA a 2 y 0x102EA6 a 0): con la regla de arriba, P2 (estado 0) no se
-intercepta. Falta: probarlo cuando el cartucho del carril A corra.
+Comprobado con los guiones de `build/cap/turf_inputs` (watch de 0x10EBBE, 0x102EA6, estados y 0x107006 en cada
+cuadro; evaluación fuera de línea de la condición):
+
+| Guion | Verdadera (cuadros) | Qué hay al empezar y al acabar |
+|---|---|---|
+| `basic_1credit` | 2597-6795, 7458-11025 | Primer apuntado del hoyo 1. Fin tras «You must give up» (6740-6780), al entrar la reacción. Hoyo 2 igual. Falsa en la cuenta atrás 11349-12254 y el game over |
+| `putt_holein` | 2597-6162 | Fin tras «DOUBLE BOGEY» en el green, al entrar la reacción (6180) |
+| `water_japan`, `course_japan` | desde 3166 | Primer apuntado. Verdadera durante el agua, O.B. y penalización |
+| `round_18` | 18 tramos: 2772-7510 … 78742-81860 | Cada hoyo desde su primer apuntado hasta su resultado. Falsa en clasificación, presentación, las 8 cuentas atrás, «You have finished the final round» (81900), tarjeta, puesto, BEST SCORE y GAME OVER |
+| `match_2p`, `stroke_2p` | desde 2486 / 2711 sin cortes, P1 y P2 | El turno del rival y el cambio de jugador quedan dentro |
+| `match_join` | 2597-3415; desde 4570, P1 y P2 | Al unirse P2 (3416) el juego quita `hoyo` y empiezan las pantallas de match: falsa hasta el primer apuntado del match |
+
+Selecciones, título del campo, FINAL DAY START, mapa del hoyo y atracción: falsa (`hoyo` apagado o sin apuntado).
+El START de P2 para unirse (`match_join`, 3416) llega a la BIOS: P2 tiene estado 0, así que no se intercepta aunque
+P1 esté en pleno hoyo. Falta: probarlo cuando el cartucho del carril A corra.
 
 ### Backup RAM de este juego
 
