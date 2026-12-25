@@ -17,7 +17,7 @@ La pantalla de instrucciones (PLAY MANUAL = ON, tras START: captura en el cuadro
 | Palanca arriba / abajo | «Lever up/down to club selection.» | |
 | B / C | «Button B/C for hook/slice.» (B gancho, C efecto cortado) | |
 | A | «Push button A twice for shot.» «First push for power.» «Second push for height.» «Shot in the Redzone becomes miss stroke.» | |
-| D | (la pantalla no lo nombra) | bit 7 de 0x10D514 (copia del 0x10FD96 de la BIOS, 0x601B6 ← 0x85092): 0xE76E, 0xF4CC (si 0x102EBA = 2), 0x6B874; qué hace en cada sitio, pendiente |
+| D | (la pantalla no lo nombra) | bit 7 de 0x10D514 (copia del 0x10FD96 de la BIOS, 0x601B6 ← 0x85092). Tres lecturas: **0xE76E** salta la pantalla HOW TO PLAY, igual que A/B/C (0xE760: A/B/C de los jugadores o D de P1 → 0xE790; leída en los cuadros 1540-1722 de `basic_1credit`); **0x6B874** solo en la demo de atracción, donde 0x10D514 sale de la grabación de la demo (0x8500E pone 0x10EF3C = 1 y 0x8533E reproduce) y el bit 7 marca su final: no es el mando; **0xF4CC** (si 0x102EBA = 2, match play) no se ejecuta en partida: ni con D mantenido de P1 y de P2 apuntando en match play (`d_button_match`) se lee, y 0x10D4BC no cambia. En partida normal D no hace nada |
 | START | empezar; P2 con crédito durante la partida de P1: «P2: FOR MATCH VS. P1» (match play) | la BIOS; el juego no lee START en partida |
 | SELECT | pausa del juego solo en modo doméstico | 0xD8EA (llamada en 0xD5C2 por cuadro): si 0x10FD82 = 0 (AES), 0x102EA6 ≠ 0 y el flanco de 0x10FDAD & 0x0A (SELECT de P1 / P2) es de un jugador con estado 1 (0x10FDB6 / 0x10FDB7), conmuta 0x102EA4 y el sonido 0x102E; en el MVS (0x10FD82 ≠ 0) nunca se ejecuta |
 
@@ -31,7 +31,7 @@ En MAME, D y START a mitad de hoyo con un solo jugador (cuadros 4790-5100 de la 
 | A | A | golpe: potencia y altura (dos pulsaciones) |
 | B | B | gancho (hook) |
 | C izquierdo | C | efecto cortado (slice) |
-| C abajo | D | lo que lea el juego (ver tabla) |
+| C abajo | D | saltar HOW TO PLAY (como A/B/C); en partida, nada (se deja asignado) |
 | C derecho | moneda | |
 | START | START | empezar; P2: unirse para match play; en partida, pausa del port (abajo) |
 | L+R | — | panel del port |
@@ -47,7 +47,28 @@ Se usa la condición del propio juego para su pausa doméstica (0xD8EA), sin esc
 llamados desde 0xD68E, 0xE83A, 0xE920, 0xEB94, 0xEBC0, 0xEF7E, 0x58294) **y** el estado del jugador que pulsa START
 vale 1 (`0x10FDB6` P1, `0x10FDB7` P2). El START de un jugador que no juega no se intercepta, para que llegue a la
 BIOS (P2 uniéndose en match play). Lo demás, igual que la pausa de Pulstar (`p1_pause_begin`/`p1_pause_end`, máscara
-del bit de START en 0x380000). Falta: probarlo cuando el cartucho del carril A corra.
+del bit de START en 0x380000).
+
+Comprobado en MAME 0.264 con los guiones de `build/cap/turf_inputs` (tabla en su `FRAMES.md`), leyendo las dos
+variables en cada cuadro (`tools/mame/probe_watch.lua`, sin escribir en la RAM):
+
+| Pantalla | 0x102EA6 | Estado | ¿Pausa? |
+|---|---|---|---|
+| HOW TO PLAY, selección de juego, golfista y campo, título, FINAL DAY START, mapa del hoyo | 0 | 1 | no |
+| Apuntando (cada golpe, también el putt) | FF | 1 | sí |
+| Vuelo y rodada de la bola, mensajes FAIRWAY / BUNKER / O.B. / +1 STROKE PENALTY, agua, cuando sigue otro golpe | 0 (desde el golpe, al subir 0x107006) | 1 | no |
+| Turno del rival en match play (`match_join` 5210, `match_2p`) | FF | 1 y 1 | sí (con el START de cualquiera de los dos) |
+| El último golpe de un hoyo y lo que sigue (0x107006 ya no sube y 0x102EA6 no se borra: `basic_1credit` 6276-7194, golpe al búnker y abandono): vuelo, bola en el hoyo, «DOUBLE BOGEY», reacción, «-n HOLE / REST n HOLE», «You must give up» | FF (hasta la clasificación: 6675 en `putt_holein`) | 1 | sí, como la pausa doméstica del juego |
+| Cuenta atrás de continuación | FF | 2 | no |
+| Tras continuar, hasta el hoyo siguiente (`round_18` 12603-12810) | FF | 1 | sí |
+| Fin de la ronda: «You have finished the final round» (81900-82200) | FF | 1 | sí |
+| Clasificación, tarjeta, puesto, BEST SCORE, GAME OVER (82202-83836) | 0 | 1, luego 0 | no |
+| Game over sin créditos | 0 desde 12339 | 3, luego 0 | no |
+| Atracción | 0 | 0 | no |
+
+El START de P2 para unirse llega a la BIOS mientras P1 apunta (`match_join`: en el cuadro 3416 el flanco de
+0x10FDAD bit 2, P2 pasa a estado 1, 0x102EBA a 2 y 0x102EA6 a 0): con la regla de arriba, P2 (estado 0) no se
+intercepta. Falta: probarlo cuando el cartucho del carril A corra.
 
 ### Backup RAM de este juego
 
