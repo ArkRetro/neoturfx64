@@ -6,5 +6,7 @@ set -e
 cd "$(dirname "$0")/.."; mkdir -p build/p1
 T=$(ls build/cov/*/pcs.jsonl)
 python3 tools/code_pointers.py build/p1/turfmast_ptr.jsonl $T > build/p1/turfmast_ptr.txt; sed 's/ missing \[.*\]//; s/; tables {.*//' build/p1/turfmast_ptr.txt
-GAME=turfmast NATIVE_MAXSPAN=160 NATIVE_NOTIME=1 python3 tools/native68k.py --game turfmast --trace $T build/p1/turfmast_ptr.jsonl \
+# SEEDS="--seeds 5c4": only for the measurement windows (P1_STATE): the return of the object loop's JSR (A0) (0x5C2), where a
+# state saved in the wait goes on; not in the cartridge: that loop would then be two functions that call each other
+GAME=turfmast NATIVE_MAXSPAN=160 NATIVE_NOTIME=1 python3 tools/native68k.py --game turfmast $SEEDS --trace $T build/p1/turfmast_ptr.jsonl \
   --out build/p1/turfmast_native.c

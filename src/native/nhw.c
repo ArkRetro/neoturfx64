@@ -293,10 +293,17 @@ static void live_compact(int l) {
  * its word is logged (line, word before it) instead of building the rows it is read by: the rows not built yet are
  * then built once, from the VRAM with the log undone, lspc taking the writes again at their lines (the log path of
  * the writes during the picture; kof_main.c live_pieces builds such a log in one pass). Each guard band costs a
- * build of its own: frames whose writes run down the picture (Pulstar 3042, 3292-3294) made 20 or more */
+ * build of its own: frames whose writes run down the picture (Pulstar 3042, 3292-3294) made 20 or more.
+ * Turfmast: 0, everything logged from the start of the picture and one build: in its logic without time the only writes of
+ * visible lines are IRQ2's, a chain's place and height down the picture (src/lspc.c rst_scan takes such a log in
+ * one pass) */
+#ifdef GAME_TURFMAST
+#define LIVE_BANDS_LOG 0
+#else
 #define LIVE_BANDS_LOG 2
+#endif
 static int live_nb; static bool live_logall;
-void nhw_live_frame(void) { memset(live_d3, 0, sizeof live_d3); live_nb = 0; live_logall = false; }
+void nhw_live_frame(void) { memset(live_d3, 0, sizeof live_d3); live_nb = 0; live_logall = !LIVE_BANDS_LOG && H.wmax; }
 static int live_meets(unsigned s, int l0, int l1) {    /* sprite s may be drawn on a line in l0..l1-1 */
     const uint16_t *v = NEO.vram;
     unsigned k = s;

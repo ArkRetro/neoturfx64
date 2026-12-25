@@ -867,11 +867,15 @@ $(GAME).z64 $(GAME)-native.z64: %.z64: $(BUILD_DIR)/%.elf $(BUILD_DIR)/%.dfs
 # product's overlays (novl.bin in the romfs, src/native/p1_ovl.c their loads), their code as the product's but without
 # time
 # turfmast (P1_ALL): every function resident and native, no overlays and no interpreter (NAT_NOINTERP: a PC without code
-# stops on the error screen); build/p1/turfmast_native.c from tools/gen_turf.sh; no layout of .text yet
+# stops on the error screen); build/p1/turfmast_native.c from tools/gen_turf.sh; the .text order of its own traces
+# (tools/turf_layout.sh); without that file the cartridge is made without an order and make says so: slower, the same game
 P1_ALL := $(if $(filter turfmast,$(GAME)),1)
 P1_NATIVE_C := $(if $(P1_ALL),$(BUILD_DIR)/p1/$(GAME)_native.c,$(BUILD_DIR)/p1/ovl/main.c)
 ifneq ($(P1_ALL),)
+ifeq ($(wildcard $(or $(P1_LAY_IN),$(BUILD_DIR)/native/$(GAME)_p1_layout.ld)),)
 P1_NOLAY := 1
+$(if $(filter $(GAME)-p1.z64,$(MAKECMDGOALS)),$(warning no $(BUILD_DIR)/native/$(GAME)_p1_layout.ld: $(GAME)-p1.z64 without a .text order, slower (tools/turf_layout.sh makes it)))
+endif
 $(P1_NATIVE_C): tools/native68k.py tools/code_pointers.py tools/gen_turf.sh $(BUILD_DIR)/prog/p68k.bin
 	sh tools/gen_turf.sh
 endif
@@ -925,7 +929,7 @@ $(BUILD_DIR)/$(GAME)/kof_main_p1.o: src/kof_main.c src/neo/neo_hw.h src/native/n
 # does not place. Without the file, or with another than P1_LAY_MD5's (the one the measured cartridges were linked
 # with), the build stops: P1_NOLAY=1 makes a cartridge without the order on purpose, P1_LAY_MD5= takes another layout
 P1_LAY_IN ?= $(BUILD_DIR)/native/$(GAME)_p1_layout.ld
-P1_LAY_MD5 ?= 6236496cdc54c239aa819bffced12643
+P1_LAY_MD5 ?= $(if $(P1_ALL),,6236496cdc54c239aa819bffced12643)
 P1_LAYOUT_LD := $(BUILD_DIR)/p1/p1_layout.ld
 P1_SND_OBJS := $(if $(P1_PLAY)$(P1_SND),$(if $(KOF_NO_SOUND),$(if $(TF_SOUND),$(BUILD_DIR)/src/audio/turf_sound.o $(BUILD_DIR)/p1/mixer_split.o),$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o))
 $(BUILD_DIR)/src/audio/turf_sound.o: CFLAGS += $(if $(TF_SNDLOG),-DTF_SNDLOG)   # (by hand: rm that .o when it changes)
