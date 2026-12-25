@@ -41,8 +41,10 @@
 /* The port's own options, not the cartridge's (Pulstar: docs/CONTROLES.md, "Barra de energía"): rows after the soft DIP,
  * always changeable (they are not on the backup RAM), kept in the FlashRAM's port page (kof_save_port_read / write:
  * "KPRT", a version byte, then the values; any other page, a first power-on, gives the defaults, 0). */
-static const char *const port_title[KOF_NPORT_MAX] = {"ENERGY BAR"};
-static const char *const port_vals[KOF_NPORT_MAX][2] = {{"OFF", "ON"}};
+/* their texts come with the game's own code (kof_main.c, built for each game: Pulstar's "ENERGY BAR"), so a game
+ * without such rows carries none of them; kof_port_n rows are shown */
+extern const char *const kof_port_title[] __attribute__((weak));
+extern const char *const kof_port_vals[][2] __attribute__((weak));
 uint8_t kof_port_opt[KOF_NPORT_MAX];
 int kof_port_n;   /* (set by kof_main.c before the screen: this file is built once for every game) */
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
@@ -189,8 +191,8 @@ void kof_options_screen(void (*fetch)(uint8_t *dst, uint32_t off, uint32_t len),
                 text(d, 176, y, vals[k] + 12 * cur[k], 12, c);
             } else {
                 int k = r - nsoft;
-                graphics_draw_text(d, 24, y, port_title[k]);
-                graphics_draw_text(d, 176, y, port_vals[k][kof_port_opt[k]]);
+                graphics_draw_text(d, 24, y, kof_port_title[k]);
+                graphics_draw_text(d, 176, y, kof_port_vals[k][kof_port_opt[k]]);
             }
         }
         graphics_set_color(grey, 0);

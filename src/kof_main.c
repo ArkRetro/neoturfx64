@@ -1991,6 +1991,13 @@ static int energy_bar_runs(const lspc_state_t *st, bool (*sink)(void *, const ls
     #undef CELL
     return sink(NULL, r, n) ? n : -1;
 }
+#endif
+#if defined KOF_P1 && (defined GAME_PULSTAR || defined GAME_TURFMAST)   /* (the port's pause below) */
+#if defined KOF_SAVE && defined KOF_P1 && defined GAME_PULSTAR
+/* the port's own rows of the soft DIP screen (src/kof_options.c; docs/CONTROLES.md, "Barra de energía") */
+const char *const kof_port_title[KOF_NPORT_MAX] = {"ENERGY BAR"};
+const char *const kof_port_vals[KOF_NPORT_MAX][2] = {{"OFF", "ON"}};
+#endif
 #ifdef KOF_P1_PLAY
 /* The port's pause (docs/CONTROLES.md, "Pausa con START"; src/native/p1hw.c p1_pause_begin decides it at a step's
  * VBlank, p1_n64.c play_vblank calls this): no 68000 step until START's next press on the pad of the player in turn.
@@ -2003,21 +2010,42 @@ static int energy_bar_runs(const lspc_state_t *st, bool (*sink)(void *, const ls
  * counter + 1 & 63, from 0), here over the picture shown (below), never into the game's VRAM or RAM: a tile's
  * pen 0 leaves the picture's pixel. The game's pause task sends no sound command (0x35FEC-0x36106 has no
  * call of 0x1218): the music and effects play on, here too. */
-#define PZ_ROW(fb, y) ((fb) + (8 + 14 * 8 - LSPC_FIRST_LINE + (y)) * 320 + 17 * 8)   /* fix row 14, column 17 */
-/* PZ_W: the pixels from column 17 the pause puts back or draws, the six cells' 48 and 16 of the picture's own */
+#if defined GAME_TURFMAST
+/* turfmast: the game's own pause (0xD8EA, the home mode's SELECT: 200-p1) blinks "PAUSE" at fix map 0x7245, row 5
+ * columns 18-22: the bytes at 0xD9F4 (E9 DA EE EC DE) with 0xB500, palette 11, tiles 0x5xx; at 0xDA00 the bytes at
+ * 0xD9FA (five F6) put tile 0x5F6 back; its counter 0x102EA5 from 0: on when its low 5 bits are 0, off at 0x18 */
+#define PZ_FROW 5
+#define PZ_FCOL 18
+#define PZ_N 5
+#define PZ_PAL 11
+#define PZ_TILE 0x500u
+#define PZ_ON(c) (((c) & 31) < 24)
+static const char pz_text[] = "\xe9\xda\xee\xec\xde", pz_blank[] = "\xf6\xf6\xf6\xf6\xf6";
+#else
+/* Pulstar: see above */
+#define PZ_FROW 14
+#define PZ_FCOL 17
+#define PZ_N 6
+#define PZ_PAL 2
+#define PZ_TILE 0x400u
+#define PZ_ON(c) ((c) >= 12)
+static const char pz_text[] = "PAUSED", pz_blank[] = "      ";
+#endif
+#define PZ_ROW(fb, y) ((fb) + (8 + PZ_FROW * 8 - LSPC_FIRST_LINE + (y)) * 320 + PZ_FCOL * 8)   /* the text's fix row and column */
+/* PZ_W: the pixels from the text's column the pause puts back or draws, the cells' and the picture's own after them */
 #define PZ_W 64
 static uint32_t pz_under[PZ_W * 8], pz_col[16], pz_cells[PZ_W * 8] __attribute__((aligned(16)));
-/* the six cells of txt over the picture's pixels (a tile's pen 0 leaves the picture's) into o (stride 320 or PZ_W) */
+/* the cells of txt over the picture's pixels (a tile's pen 0 leaves the picture's) into o (stride 320 or PZ_W) */
 static void pause_cells(uint32_t *o, int stride, const char *txt) {
     for (int y = 0; y < 8; y++)
-        for (int k = 0; k < 6; k++) {
-            const uint8_t *t = fix + (0x400u | (uint8_t)txt[k]) * 32u + y * 4;
+        for (int k = 0; k < PZ_N; k++) {
+            const uint8_t *t = fix + (PZ_TILE | (uint8_t)txt[k]) * 32u + y * 4;
             for (int x = 0; x < 8; x++) {
                 unsigned pen = (t[x / 2] >> ((x & 1) ? 0 : 4)) & 15;
                 o[y * stride + k * 8 + x] = pen ? pz_col[pen] : pz_under[y * PZ_W + k * 8 + x];
             }
         }
-    for (int y = 0; y < 8; y++) memcpy(o + y * stride + 48, pz_under + y * PZ_W + 48, (PZ_W - 48) * 4);
+    for (int y = 0; y < 8; y++) memcpy(o + y * stride + PZ_N * 8, pz_under + y * PZ_W + PZ_N * 8, (PZ_W - PZ_N * 8) * 4);
 }
 /* by the RDP, as the game's pictures are drawn: src (w x h, RGBA32) at x, y of display buffer b, then shown */
 static void pause_blit(surface_t *b, void *src, int w, int h, int x, int y) {
@@ -2047,15 +2075,15 @@ void kof_p1_pause(uint32_t step) {
     if (cells) {
         for (int y = 0; y < 8; y++) memcpy(pz_under + y * PZ_W, PZ_ROW(shown, y), PZ_W * 4);
         unsigned bank = (NEO.snap_latch & 0x80) ? 0x1000 : 0;
-        for (int c = 0; c < 16; c++) pz_col[c] = colour_rgba(NEO.snap_pal[bank + 2 * 16 + c], NEO.snap_latch & 1);
+        for (int c = 0; c < 16; c++) pz_col[c] = colour_rgba(NEO.snap_pal[bank + PZ_PAL * 16 + c], NEO.snap_latch & 1);
         if (d) pause_blit(d, shown, 320, 240, 0, 0);
     }
     debugf("KOF PAUSE shown (cells %d, buffers %d)\n", cells, d != NULL);
     for (unsigned c = 0;; c = (c + 1) & 63) {
         if (cells) {
-            const char *txt = c < 12 ? "      " : "PAUSED";
+            const char *txt = PZ_ON(c) ? pz_text : pz_blank;
             surface_t *b = d ? display_try_get() : NULL;   /* (none free yet: this frame's cells are drawn at the next) */
-            if (b) { pause_cells(pz_cells, PZ_W, txt); data_cache_hit_writeback(pz_cells, sizeof pz_cells); pause_blit(b, pz_cells, PZ_W, 8, 17 * 8, 8 + 14 * 8 - LSPC_FIRST_LINE); }
+            if (b) { pause_cells(pz_cells, PZ_W, txt); data_cache_hit_writeback(pz_cells, sizeof pz_cells); pause_blit(b, pz_cells, PZ_W, 8, PZ_FCOL * 8, 8 + PZ_FROW * 8 - LSPC_FIRST_LINE); }
             else if (!d) pause_cells(PZ_ROW(shown, 0), 320, txt);
         }
         kof_crash_alive(step);
@@ -2065,7 +2093,7 @@ void kof_p1_pause(uint32_t step) {
     }
     if (cells) {   /* (the picture without the cells until the next one) */
         surface_t *b = d ? display_try_get() : NULL;
-        if (b) { memcpy(pz_cells, pz_under, sizeof pz_cells); data_cache_hit_writeback(pz_cells, sizeof pz_cells); pause_blit(b, pz_cells, PZ_W, 8, 17 * 8, 8 + 14 * 8 - LSPC_FIRST_LINE); }
+        if (b) { memcpy(pz_cells, pz_under, sizeof pz_cells); data_cache_hit_writeback(pz_cells, sizeof pz_cells); pause_blit(b, pz_cells, PZ_W, 8, PZ_FCOL * 8, 8 + PZ_FROW * 8 - LSPC_FIRST_LINE); }
         else if (!d) for (int y = 0; y < 8; y++) memcpy(PZ_ROW(shown, y), pz_under + y * PZ_W, PZ_W * 4);
     }
 }

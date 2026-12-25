@@ -227,11 +227,13 @@ static void play_vblank(uint32_t j) {
     if (DELAY_AT(j)) { uint32_t d0 = TICKS_READ(); while (TICKS_READ() - d0 < TICKS_FROM_US(P1_DELAY_US)) {} }
 #endif
     kof_crash_alive(j);
-#ifdef GAME_PULSTAR
+#if defined GAME_PULSTAR || defined GAME_TURFMAST
     if (p1_pause_begin(nhw_inputs()->start)) {   /* the port's pause (src/native/p1hw.c), before the step's BIOS handler */
         uint32_t tp = TICKS_READ(); kof_p1_pause(j);
         step_t0 += TICKS_READ() - tp; vi_end = neo_vi_count();   /* (not the step's time; the next step from the next VI) */
     }
+#endif
+#ifdef GAME_PULSTAR
     if (p1_energy_on) p1_energy_step();   /* (the energy bar's log, src/native/p1hw.c) */
 #endif
 #ifdef P1_HASH

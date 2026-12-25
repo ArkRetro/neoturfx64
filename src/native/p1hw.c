@@ -338,8 +338,43 @@ uint8_t p1_energy_on, p1_energy, p1_energy_refill, p1_pause_mask;
 uint32_t p1_energy_absorbed, p1_energy_deaths, p1_pauses;
 static uint8_t joy_read(int p, uint32_t pc) { (void)pc; return p1_in.joy[p]; }
 void p1_energy_step(void) { }
+#if defined GAME_TURFMAST
+/* The port's pause (docs/CONTROLES.md, "Pausa con START (port)": an added function, not the arcade's), at a step's
+ * VBlank before the BIOS's handler reads the ports: a START press that begins on a player's pad while that player
+ * plays a hole freezes the machine (p1_n64.c play_vblank, kof_main.c kof_p1_pause) until the next press of the same
+ * START. A hole: bit 4 of 0x10EBBE (0x15 set at 0x582F0 / 0x5847A when a hole starts, 0x05 at its result and in every
+ * other scene) and, since it rose, a rise of 0x102EA6 (0xFF from the first aim; it is 0 in the hole's presentation).
+ * The player: BIOS status 0x10FDB6 + player = 1. So the START of a player who joins (status 0) reaches the BIOS.
+ * Both presses are kept from the BIOS (0x380000) until released. */
+static uint8_t pz_prev, tz_hole, tz_ea6, tz_bit;
+static void tz_track(void) {   /* the latch, once per step (the steps the pause does not run do not count) */
+    if (!(NEO.ram[0xebbe] & 0x10)) tz_hole = 0;
+    else if (NEO.ram[0x2ea6] && !tz_ea6) tz_hole = 1;
+    tz_ea6 = NEO.ram[0x2ea6];
+}
+int p1_pause_begin(uint8_t start) {
+    tz_track();
+    uint8_t e = start & (uint8_t)~pz_prev & 3; pz_prev = start; p1_pause_mask &= start;
+    if (!e || !tz_hole) return 0;
+    for (int p = 0; p < 2; p++)
+        if ((e >> p & 1) && NEO.ram[0xfdb6 + p] == 1) {
+            tz_bit = (uint8_t)(1 << p); p1_pause_mask |= tz_bit; p1_pauses++;
+            P1_LOG("KOF PAUSE on at VBlank %u (player %d, stroke %u)\n", (unsigned)p1_steps, p + 1, NEO.ram[0x7006]);
+            return 1;
+        }
+    return 0;
+}
+int p1_pause_end(uint8_t start) {
+    uint8_t e = start & (uint8_t)~pz_prev & tz_bit; pz_prev = start; p1_pause_mask &= start;
+    if (!e) return 0;
+    p1_pause_mask |= tz_bit;
+    P1_LOG("KOF PAUSE off at VBlank %u\n", (unsigned)p1_steps);
+    return 1;
+}
+#else
 int p1_pause_begin(uint8_t start) { (void)start; return 0; }
 int p1_pause_end(uint8_t start) { (void)start; return 1; }
+#endif
 int nat_port_hook(uint32_t pc) { (void)pc; return 0; }
 #endif
 
