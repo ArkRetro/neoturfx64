@@ -20,6 +20,8 @@
 #include "neo/neo_hw.h"
 #include "native/p1hw.h"
 #include "lspc.h"
+#define nhw_r16(a) mr16(a)   /* (kof_save_watch.h: the cartridge header, on the host through p1hw.c) */
+#include "kof_save_watch.h"
 #include "neo/upd4990a.h"
 #include "audio/snd_proto.h"
 void nat_run(uint32_t pc);
@@ -179,6 +181,7 @@ extern FILE *nat_ovl_seqf; void nat_ovl_seq_irq(void);
  * the phase changed ("P page"; the pages without access until then): tools/p1_preload.py */
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 static FILE *usef;
 static void on_rom(int sig, siginfo_t *si, void *u) {
     (void)u; uint8_t *a = si->si_addr;
@@ -244,6 +247,44 @@ static void on_vblank(uint32_t j) {
     /* P1_PAUSE=1: the port's pause (p1hw.c p1_pause_begin, as p1_n64.c play_vblank): the inputs' VBlanks are the
      * console's, so those of a pause go by without a step, and the later events come that many steps later */
     static uint32_t pz_off; static int pz_on = -1; if (pz_on < 0) pz_on = getenv("P1_PAUSE") && *getenv("P1_PAUSE") == '1';
+    /* P1_SAVEWATCH=1: the cartridge's save requests (src/kof_save_watch.h, kof_main.c frame_cb) by VBlank, with a hash of the backup RAM */
+    static int sw = -1; static kof_save_watch_t sww; if (sw < 0) sw = getenv("P1_SAVEWATCH") != NULL;
+    if (sw) { unsigned e = kof_save_watch(&sww);
+        if (e) { uint32_t h = 2166136261u; for (unsigned i = 0; i < 65536; i++) h = (h ^ NEO.sram[i]) * 16777619u;
+            fprintf(stderr, "SAVE %u ev %u modes %u %u slot %04x-%04x sram %08x\n", j, e, sww.mode[0], sww.mode[1], (unsigned)NEO.slot_lo, (unsigned)NEO.slot_hi, h); }
+        kof_save_watch_done(e); }
+    /* P1_FORK=N (a search from a state, legitimate inputs only, no RAM written): at VBlank N a server on stdin. Lines:
+     *   T FILE MIN MAX ADDR VAL: a trial, in a child: FILE's events (MAME input lines, VBlanks from here on) in place of
+     *     those left; it runs until the byte ADDR (0x10xxxx), once it has been something else, is VAL again at least MIN VBlanks on, or MAX VBlanks, and prints
+     *     "R vblank" and the P1_FORKOUT bytes (a,b,..: 0x10xxxx; +w: the word), then ends
+     *   F FILE N: a child with FILE's events goes on to VBlank N and serves there (this one waits for it to end)
+     *   Q: this server ends (its parent then prints "B" and serves again; send nothing more before that B) */
+    static long fk_at = -2, fk_min, fk_max; static uint32_t fk_addr, fk_t0; static int fk_val, nfo = -1; static uint32_t fo[32]; static int fow[32];
+    if (fk_at == -2) { fk_at = getenv("P1_FORK") ? atol(getenv("P1_FORK")) : -1; fk_max = -1;
+        const char *w = getenv("P1_FORKOUT"); nfo = 0;
+        for (char *e; w && *w && nfo < 32; w = *e ? e + 1 : e) { fo[nfo] = (uint32_t)strtoul(w, &e, 16) & 0xffff; fow[nfo] = *e == 'w'; if (*e == 'w') e++; nfo++; } }
+    static int fk_seen; if (fk_max >= 0 && NEO.ram[fk_addr] != fk_val) fk_seen = 1;
+    if (fk_max >= 0 && ((fk_seen && j - fk_t0 >= (uint32_t)fk_min && NEO.ram[fk_addr] == fk_val) || j - fk_t0 >= (uint32_t)fk_max)) {
+        printf("R %u", j); for (int i = 0; i < nfo; i++) printf(" %x", fow[i] ? NEO.ram[fo[i]] << 8 | NEO.ram[fo[i] + 1] : NEO.ram[fo[i]]);
+        printf("\n"); fflush(stdout); _exit(0);
+    }
+    while ((long)j == fk_at) {
+        char line[600], f[512]; long a1, a2; unsigned ad; int v;
+        if (!fgets(line, sizeof line, stdin) || line[0] == 'Q') _exit(0);
+        int tr = sscanf(line, "T %511s %ld %ld %x %x", f, &a1, &a2, &ad, &v) == 5, fw = !tr && sscanf(line, "F %511s %ld", f, &a1) == 2;
+        if (!tr && !fw) { fprintf(stderr, "p1boot: P1_FORK: %s", line); _exit(2); }
+        fflush(stdout); fflush(stderr);
+        pid_t c = fork();
+        if (c == 0) {
+            ninev = pinev; read_inputs(f);
+            if (tr) { fk_min = a1; fk_max = a2; fk_addr = ad & 0xffff; fk_val = v; fk_t0 = j; fk_at = -1; }
+            else { fk_at = a1; printf("S %u\n", (unsigned)a1); fflush(stdout); }
+            break;
+        }
+        int st; waitpid(c, &st, 0);
+        if (!WIFEXITED(st) || WEXITSTATUS(st)) { printf("X %d\n", st); fflush(stdout); }
+        if (fw) { printf("B\n"); fflush(stdout); }   /* (the child server has ended: this one reads stdin again) */
+    }
     while (pinev < ninev && inev[pinev].at <= j + pz_off) { inev_t *e = &inev[pinev++]; *e->p = (uint8_t)((*e->p & ~(1u << e->bit)) | (unsigned)e->val << e->bit); }
     if (pz_on && p1_pause_begin(p1_in.start)) {
         uint32_t f = j + pz_off;
@@ -265,6 +306,11 @@ static void on_vblank(uint32_t j) {
     if (save_n && j == save_n) { p1_state_save(save_st, p1_now); savef = fopen(save_in, "wb"); if (!savef) { perror(save_in); exit(2); } }
     const uint8_t *m = NEO.ram + (R.a[7] & 0xffff);
     if (trace) fprintf(stderr, "VB %u pc %06x step %u\n", j, (unsigned)(m[2] << 24 | m[3] << 16 | m[4] << 8 | m[5]) & 0xffffff, P1_GSTEP());
+    /* P1_WATCH=a,b,..: "VBlank address value" when one of those work-RAM bytes (0x10xxxx) changes, as MAME's watch.txt */
+    static int nw = -1; static uint32_t wa[32]; static int wv[32]; static FILE *wf;
+    if (nw < 0) { nw = 0; const char *w = getenv("P1_WATCH"); wf = getenv("P1_WATCHF") ? fopen(getenv("P1_WATCHF"), "w") : stderr;
+        for (char *e; w && *w && nw < 32; w = *e ? e + 1 : e) { wa[nw] = (uint32_t)strtoul(w, &e, 16) & 0xffff; wv[nw++] = -1; } }
+    for (int i = 0; i < nw; i++) if (NEO.ram[wa[i]] != wv[i]) { wv[i] = NEO.ram[wa[i]]; fprintf(wf, "%u %06x %02x\n", j, 0x100000 | wa[i], wv[i]); }
     if (out) { uint32_t h[4] = {0x52315031u, j, 0xffffffffu, R.a[7]}; fwrite(h, 4, 4, out); fwrite(NEO.ram, 1, 0x10000, out); }
     /* P1_OUTV=FILE: A7, the work RAM, the VRAM and the palette bank shown at each VBlank from P1_OUTVFROM on (tools/turf_vb.py) */
     static FILE *ov; static uint32_t ovf; static int ovo; if (!ovo++ && getenv("P1_OUTV")) { ov = fopen(getenv("P1_OUTV"), "wb"); ovf = getenv("P1_OUTVFROM") ? (uint32_t)atoi(getenv("P1_OUTVFROM")) : 0; if (!ov) { perror("P1_OUTV"); exit(2); } }

@@ -403,7 +403,8 @@ $(BUILD_DIR)/src/neogeo_logo.o: CFLAGS += $(if $(KOF_RSP_LOST_TEST),-DKOF_RSP_LO
 $(BUILD_DIR)/src/logo_credit.o: CFLAGS += $(if $(KOF_NO_KICK),-DKOF_NO_KICK)
 # KOF_SAVE_CUT=k (test): the options screen's save stops after the journal's k-th op (src/kof_save.c)
 $(BUILD_DIR)/src/kof_save.o: $(KOF_FLAGS_STAMP)
-$(BUILD_DIR)/src/kof_save.o: CFLAGS += $(if $(KOF_SAVE_CUT),-DKOF_SAVE_CUT=$(KOF_SAVE_CUT))
+# KOF_SAVE_HASH=1 (or any KOF_REPLAY build): "KOF SAVE request" with the copy's fnv1a, to match the next power-on's
+$(BUILD_DIR)/src/kof_save.o: CFLAGS += $(if $(KOF_SAVE_CUT),-DKOF_SAVE_CUT=$(KOF_SAVE_CUT)) $(if $(KOF_SAVE_HASH),-DKOF_SAVE_HASH) $(if $(KOF_REPLAY),-DKOF_REPLAY)
 # the diagnostic build (KOF_DIAG=1, src/diag/diag.h, docs/DIAG_N64.md): kof_debug.c calls src/diag/diag.c; both take
 # the configuration header (KOF_DIAG, KOF_GIT: the commit, "-dirty" with local changes)
 KOF_GIT := $(shell git rev-parse --short HEAD 2>/dev/null)$(shell git diff --quiet HEAD 2>/dev/null || echo -dirty)
@@ -490,7 +491,7 @@ NAT_DIAG = $(NAT_LIVE) $(if $(NAT_ZPROF),-DNAT_ZPROF=$(NAT_ZPROF))$(if $(NAT_ZPR
 $(shell python3 tools/config_h.py $(KOF_CONFIG_H) $(KOF_CFG_DEFS))
 # (the stamp also holds the P1 cartridge's own flags: p1_n64.o and kof_main_p1.o take them, and a p1_n64.o left with
 # the sampler's timer made every later measurement about 50 % slower; docs/P1_SIN_MAQUINA.md P6)
-KOF_STAMP_TEXT = $(KOF_MAIN_FLAGS) | P1 $(P1_PLAY) $(P1_ZPROF) $(P1_ZPROF_MIN) $(P1_ZPROF_CB) $(P1_ZPROF_SH) $(P1_HASH) $(KOF_STACKTEST) $(KOF_CRASH_TEST) $(KOF_HWSTRESS) | $(KOF_RSP_LOST_TEST) $(KOF_NO_KICK) $(KOF_SAVE_CUT) $(KOF_RESET_TEST)
+KOF_STAMP_TEXT = $(KOF_MAIN_FLAGS) | P1 $(P1_PLAY) $(P1_ZPROF) $(P1_ZPROF_MIN) $(P1_ZPROF_CB) $(P1_ZPROF_SH) $(P1_HASH) $(TF_WATCH) $(TF_HOLD) $(KOF_SAVE_HASH) $(KOF_STACKTEST) $(KOF_CRASH_TEST) $(KOF_HWSTRESS) | $(KOF_RSP_LOST_TEST) $(KOF_NO_KICK) $(KOF_SAVE_CUT) $(KOF_RESET_TEST)
 $(shell mkdir -p $(BUILD_DIR)/kof98; echo '$(KOF_STAMP_TEXT)' | cmp -s - $(KOF_FLAGS_STAMP) || echo '$(KOF_STAMP_TEXT)' > $(KOF_FLAGS_STAMP))
 $(shell mkdir -p $(BUILD_DIR)/native; echo '$(NAT_OPT) $(NAT_DIAG) $(RECOMP_OPT) $(NAT_GREG_CFLAGS)' | cmp -s - $(NAT_FLAGS_STAMP) || echo '$(NAT_OPT) $(NAT_DIAG) $(RECOMP_OPT) $(NAT_GREG_CFLAGS)' > $(NAT_FLAGS_STAMP))
 ifneq ($(NAT_OVL_SRCS),)
@@ -919,7 +920,7 @@ $(BUILD_DIR)/p1/kof_crash.o: src/kof_crash.c src/kof_crash.h $(BUILD_DIR)/p1/com
 	$(N64_CC) $(N64_CFLAGS) '-DKOF_GIT="$(KOF_GIT)"' $(if $(filter turfmast,$(GAME)),'-DKOF_CRASH_NAME="TURF X64"') -Isrc -Itools/recomp -c -o $@ $<
 $(BUILD_DIR)/p1/p1_n64.o: src/native/p1_n64.c src/native/p1hw.h src/native/nhw.h src/neo/neo_hw.h $(KOF_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	$(N64_CC) $(N64_CFLAGS) -DP1_NHW -DGAME_$(GAME_UC) $(if $(P1_PLAY),-DP1_PLAY) $(if $(P1_SND),-DP1_SND=0x$(P1_SND)) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(P1_ZPROF),-DP1_ZPROF=$(P1_ZPROF)) $(if $(P1_ZPROF_MIN),-DP1_ZPROF_MIN=$(P1_ZPROF_MIN)) $(if $(P1_ZPROF_CB),-DP1_ZPROF_CB=1) $(if $(P1_ZPROF_SH),-DP1_ZPROF_SH=$(P1_ZPROF_SH)) $(if $(P1_HASH),-DP1_HASH) $(if $(TF_LPROF),-DTF_LPROF) $(if $(P1_DELAY),-DP1_DELAY_US=$(word 1,$(P1_DELAY)) -DP1_DELAY_FROM=$(word 2,$(P1_DELAY)) -DP1_DELAY_TO=$(word 3,$(P1_DELAY))) -Isrc -Itools/recomp -c -o $@ $<
+	$(N64_CC) $(N64_CFLAGS) -DP1_NHW -DGAME_$(GAME_UC) $(if $(P1_PLAY),-DP1_PLAY) $(if $(P1_SND),-DP1_SND=0x$(P1_SND)) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(P1_ZPROF),-DP1_ZPROF=$(P1_ZPROF)) $(if $(P1_ZPROF_MIN),-DP1_ZPROF_MIN=$(P1_ZPROF_MIN)) $(if $(P1_ZPROF_CB),-DP1_ZPROF_CB=1) $(if $(P1_ZPROF_SH),-DP1_ZPROF_SH=$(P1_ZPROF_SH)) $(if $(P1_HASH),-DP1_HASH) $(if $(TF_WATCH),-DTF_WATCH) $(if $(TF_HOLD),-DTF_HOLD=$(subst :,$(KOF_COMMA),$(TF_HOLD))) $(if $(TF_LPROF),-DTF_LPROF=$(TF_LPROF)) $(if $(P1_DELAY),-DP1_DELAY_US=$(word 1,$(P1_DELAY)) -DP1_DELAY_FROM=$(word 2,$(P1_DELAY)) -DP1_DELAY_TO=$(word 3,$(P1_DELAY))) -Isrc -Itools/recomp -c -o $@ $<
 $(BUILD_DIR)/$(GAME)/kof_main_p1.o: src/kof_main.c src/neo/neo_hw.h src/native/nhw.h tools/recomp/m68k_rt.h $(KOF_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) $(KOF_MAIN_FLAGS) -DKOF_NATIVE -DKOF_P1 $(if $(P1_PLAY),-DKOF_P1_PLAY) $(if $(P1_SND),-DKOF_P1_SND) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(KOF_HWSTRESS),-DKOF_HWSTRESS=$(KOF_HWSTRESS)) -c -o $@ $<
@@ -929,10 +930,20 @@ $(BUILD_DIR)/$(GAME)/kof_main_p1.o: src/kof_main.c src/neo/neo_hw.h src/native/n
 # does not place. Without the file, or with another than P1_LAY_MD5's (the one the measured cartridges were linked
 # with), the build stops: P1_NOLAY=1 makes a cartridge without the order on purpose, P1_LAY_MD5= takes another layout
 P1_LAY_IN ?= $(BUILD_DIR)/native/$(GAME)_p1_layout.ld
-P1_LAY_MD5 ?= $(if $(P1_ALL),,6236496cdc54c239aa819bffced12643)
+P1_LAY_MD5 ?= $(if $(P1_ALL),,ac3dea3d601dfa1410f0d3c778f56e4a)
 P1_LAYOUT_LD := $(BUILD_DIR)/p1/p1_layout.ld
-P1_SND_OBJS := $(if $(P1_PLAY)$(P1_SND),$(if $(KOF_NO_SOUND),$(if $(TF_SOUND),$(BUILD_DIR)/src/audio/turf_sound.o $(BUILD_DIR)/p1/mixer_split.o),$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o))
-$(BUILD_DIR)/src/audio/turf_sound.o: CFLAGS += $(if $(TF_SNDLOG),-DTF_SNDLOG) $(if $(TF_AIDUMP),-DTF_AIDUMP -DTF_SNDLOG) $(if $(TF_LOOPTEST),-DTF_LOOPTEST)   # (by hand: rm that .o when it changes)
+# P3_AI_BPS=n (n != 25): libdragon's audio.c with buffers of 1/n s (tools/patch_audio.py) in place of its audio.o; P3_AI_BUFFERS of
+# them (src/audio/p3_sound.c and turf_sound.c, default 4): the AI's queue, docs/P3_SONIDO.md 8. 25: libdragon's own (1/25 s).
+# turfmast's (here the only user of both): 5 of 1/100 s, a 39 ms queue (docs/TURF_SONIDO.md, the delay: 0 dry in every scene)
+P3_AI_BPS ?= 100
+P3_AI_BUFFERS ?= 5
+P3_AUDIO_Q := $(if $(filter-out 25,$(P3_AI_BPS)),$(BUILD_DIR)/p1/audio_q.o)
+$(BUILD_DIR)/p1/audio_q.o: $(LIBDRAGON_SRC)/src/audio.c tools/patch_audio.py
+	@mkdir -p $(dir $@)
+	python3 tools/patch_audio.py $< $(BUILD_DIR)/p1/audio_q.c
+	$(N64_CC) $(N64_CFLAGS) -DP3_AI_BPS=$(P3_AI_BPS) -I$(LIBDRAGON_SRC)/src -I$(LIBDRAGON_SRC)/include -Wno-error -Wno-all -c -o $@ $(BUILD_DIR)/p1/audio_q.c
+P1_SND_OBJS := $(if $(P1_PLAY)$(P1_SND),$(if $(KOF_NO_SOUND),$(if $(TF_SOUND),$(BUILD_DIR)/src/audio/turf_sound.o $(BUILD_DIR)/p1/mixer_split.o $(P3_AUDIO_Q)),$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o))
+$(BUILD_DIR)/src/audio/turf_sound.o: CFLAGS += $(if $(TF_SNDLOG),-DTF_SNDLOG) $(if $(TF_AIDUMP),-DTF_AIDUMP -DTF_SNDLOG) $(if $(TF_LOOPTEST),-DTF_LOOPTEST) $(if $(P3_AI_BUFFERS),-DP3_AI_BUFFERS=$(P3_AI_BUFFERS))   # (by hand: rm that .o when it changes)
 $(BUILD_DIR)/$(GAME)/snd_none_tf.o: src/audio/snd_none.c src/audio/p3_sound.h src/audio/kof_audio.h
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) -DTF_SOUND -c -o $@ $<

@@ -622,6 +622,46 @@ dentro de ±0,2 dB hasta la canción siguiente (0,48 s; 0,690 frente a 0,706 del
 - Los casos 1 y 2 del §4 (canales robados, ticks perdidos): en las ventanas con música es donde la correlación de la
   mezcla con MAME baja (mediana 0,68).
 
+### La cola de 39 ms (`P3_AI_BPS=100`, `P3_AI_BUFFERS=5`, lo que se construye por defecto)
+
+Antes la cola de la AI era la de libdragon: 4 búferes de 1/25 s. Del VBlank de una orden a su primera muestra en el DAC
+pasaban 72-122 ms (tabla de arriba). Ahora son 5 búferes de 312 muestras (1/100 s; `tools/patch_audio.py`, como Pulstar).
+
+El búfer pequeño se queda seco si un paso tarda más que la cola sin alimentarla. `make TF_SNDLOG=1` escribe
+`KOF TF GAP us frame from ra to ra`: el hueco más largo hasta ese momento y los puntos de alimentación a cada lado. Al
+encender salían dos huecos:
+- paso 61: el cambio de banco del fix descomprimía 20 ms de aPLib. Ahora `src/kof_main.c` descomprime los dos bancos
+  una vez al encender (solo turfmast) y los guarda;
+- paso 65: una carga de paleta por `split_log`. Ahora `src/native/nhw.c` alimenta el sonido allí.
+- la copia de la RAM de respaldo al guardar (64 KB copiados y con hash de una vez: 29,1 ms en el game over de
+  `basic_1credit`, 30,9 ms al final de la ronda de `ne_search`, la cola bajó a 2,8 ms). Ahora `src/kof_save.c` copia un
+  sector cada vez y alimenta entre ellos; el hash fnv1a de comprobación solo existe en los cartuchos de repetición
+  (`KOF_REPLAY`, o `KOF_SAVE_HASH=1`). Después: ningún hueco de más de 26,1 ms en ese game over, cola mínima 6,1 ms.
+
+Medido sobre el código con la cadencia de la recreativa (main a6826c3), en ares:
+
+| Repetición | Pasos | Secos | Hueco máximo | Cola (mín.-máx.) |
+|---|---|---|---|---|
+| `basic_1credit` | 13312 | 0 | 26,0 ms (paso 64) | 5-48 ms |
+| `water_japan` | 5120 | 0 | 26,0 ms | 5-47 ms |
+| `course_usa` / `course_australia` | 4096 / 4096 | 0 / 0 | 26,0 / 28,5 ms | 4-48 ms |
+| `d_button_match` / `match_2p` / `stroke_2p` | 7168 / 4096 / 4096 | 0 / 0 / 0 | 26,0 ms | 2-48 ms |
+| `putt_holein` | 7168 | 0 | 26,0 ms | 2-48 ms |
+| `round_18` (`TF_AIDUMP`) | 4096 | 0 | — | — |
+| `basic_1credit` con guardado, y dos encendidos con FlashRAM | 13312 / 2 × 1500 | 0 | 26,1 ms | 6-48 ms |
+| `ne_search`, la ronda entera, con guardado | 93184 | 0 | 30,9 ms (el guardado, antes del arreglo) | 2,8-48 ms |
+
+`TF_AIDUMP` sobre `round_18` (74,5 s de salida) contra la misma grabación de MAME:
+- 79 de 79 órdenes emparejadas con MAME en el mismo cuadro. El valor de cada orden y su cuadro (desfase 219 desde el
+  encendido) coinciden en las 12 repeticiones de `build/cap/turf_inputs` (`round_18` hasta la orden 1196, donde
+  la partida se separa por la cadencia de un paso: carril A);
+- del VBlank de la orden a su primera muestra en el DAC: mediana 28,2 ms, entre 22,0 y 40,2;
+- colocación del elemento: 0,00 ms de mediana; desfase de la mezcla con MAME: 2,3 ms de mediana;
+- nivel frente a MAME: −0,00 / −0,05 dB de mediana (L / R); 0 muestras saturadas.
+
+`ai_dump` escribe con `debugf` y argumentos, sin `sprintf` ni `fputs`: esos miembros de libc van a la `.text` sin nombre
+y no caben en el hueco que le deja el orden del P1.
+
 ## 7. Desviaciones (con cifras)
 
 1. **Caso 1: música y efectos comparten canales.** El reparto no es un canal 6 fijo.

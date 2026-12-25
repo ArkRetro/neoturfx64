@@ -2,7 +2,7 @@
  * end) and tools/recomp/nathost.c (NATHOST_SAVE, to count the requests against a capture on the host) both call.
  *
  * A player's mode byte of the BIOS (0x10FDB6 P1, 0x10FDB7 P2: 1 playing, 2 continue, 3 game over; the game sets it)
- * entering 3, and leaving it; and once after that, the frame in which the BIOS copies the game's work area to its
+ * entering 3, and leaving it (or going from 1 or 2 straight to 0: a turfmast round played to its end); and once after that, the frame in which the BIOS copies the game's work area to its
  * slot of the backup RAM: the scores of BEST PILOTS reach the backup RAM only then (Pulstar: 0x381fa jmp
  * SYSTEM_RETURN 0xc00444 -> 0xc112d2 -> 0xc12322, the copy loop 0xc1235e-0xc12368, with the BIOS's game counters;
  * chain_best: 0x10FDB6 3 -> 0 at interrupt 24913, the copy at 25132). The slot as 0xc12322 works it out: the byte
@@ -25,7 +25,8 @@ static inline unsigned kof_save_watch(kof_save_watch_t *w) {
     for (int p = 0; p < 2; p++) {
         uint8_t m = NEO.ram[0xfdb6 + p];
         w->prev[p] = w->mode[p];
-        if ((m == 3) != (w->mode[p] == 3)) {
+        /* (turfmast: a round played to its end goes 1 -> 0 with no 3, the BIOS's copy of the records after it: also a game over) */
+        if ((m == 3) != (w->mode[p] == 3) || (m == 0 && (w->mode[p] == 1 || w->mode[p] == 2))) {
             ev |= 1u << p;
             NEO.slot_lo = NEO.slot_hi = 0; NEO.sram_slot_w = 0;
             uint8_t slot = NEO.sram[0x108];

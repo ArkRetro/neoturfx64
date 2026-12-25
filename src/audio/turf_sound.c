@@ -157,7 +157,10 @@ bool p3_sound_init(void) {
     if (!ok) { debugf("TF SOUND bad rom:/tf/index.bin: silent\n"); return false; }
     nent = (int)n;   /* (big-endian on both sides) */
     rate = 32000;
-    audio_init(rate, 4);
+#ifndef P3_AI_BUFFERS   /* (make P3_AI_BPS / P3_AI_BUFFERS: the AI's queue, docs/TURF_SONIDO.md) */
+#define P3_AI_BUFFERS 4
+#endif
+    audio_init(rate, P3_AI_BUFFERS);
     {   /* the AI's real rate: its clock over audio.c's divider */
         int clk = get_tv_type() == TV_PAL ? 49656530 : get_tv_type() == TV_MPAL ? 48628322 : 48681818;   /* (audio.c AI_*_DACRATE) */
         dac_hz = (float)clk / (float)(((2 * clk / (int)rate) + 1) / 2);
@@ -326,6 +329,7 @@ static void queue_put(int len) {
     play_frac += buf_ticks - (uint32_t)buf_ticks; play_end += (uint32_t)buf_ticks;
     if (play_frac >= 1) { play_frac -= 1; play_end++; }
 }
+volatile uint32_t tf_feed_t;   /* (the last feed: p1_n64.c TF_LPROF=2) */
 uint32_t tf_gap_max, tf_gap_at, tf_depth_max, tf_depth_n; uint64_t tf_depth_sum;   /* (src/native/p1_n64.c's KOF TF AUDIO line) */
 static void queue_look(uint32_t t) {
     if (!p3_sound_stats.buffers) return;
@@ -349,13 +353,14 @@ static void ai_dump(const short *b, int len, uint32_t n) {
     static char o[4 * 1280 * 4 / 3 + 64];   /* (libdragon's buffer at 32 kHz: 1280 samples) */
     const uint8_t *p = (const uint8_t *)b; int m = len * 4, k = 0;
     int32_t d = (int32_t)(play_end - TICKS_READ()); if (d < 0) d = 0;
-    k = sprintf(o, "KOF AI %lu %lu ", (unsigned long)n, (unsigned long)TICKS_TO_US((uint32_t)d) / 1000);
+    /* (no sprintf, no fputs: those libc members would not fit the P1 layout's slot for the unnamed .text; debugf with
+     * arguments is the fprintf already linked) */
     for (int i = 0; i < m; i += 3) {   /* (the last group zero-padded: the reader takes len * 4 bytes) */
         uint32_t v = (uint32_t)p[i] << 16 | (uint32_t)(i + 1 < m ? p[i + 1] : 0) << 8 | (i + 2 < m ? p[i + 2] : 0);
         o[k++] = t[v >> 18]; o[k++] = t[v >> 12 & 63]; o[k++] = t[v >> 6 & 63]; o[k++] = t[v & 63];
         if (k > (int)sizeof o - 8) break;
     }
-    o[k++] = '\n'; o[k] = 0; fputs(o, stderr);
+    o[k] = 0; debugf("KOF AI %lu %lu %s\n", (unsigned long)n, (unsigned long)TICKS_TO_US((uint32_t)d) / 1000, o);
 }
 #endif
 static void mix_end(void) {
@@ -382,6 +387,12 @@ void p3_sound_update(void) {
     uint32_t t = TICKS_READ();
     int len = audio_get_buffer_length(), todo;
     { static uint32_t last; if (last && t - last > tf_gap_max) { tf_gap_max = t - last; tf_gap_at = frame; } last = t; }
+    tf_feed_t = t;
+#ifdef TF_SNDLOG   /* (development: the feed points either side of each longest gap so far, src/native/p1_n64.c kick_feed's caller) */
+    { extern void *tf_feed_ra; static void *last_ra; static uint32_t last, gmax;
+      if (last && t - last > gmax && t - last > TICKS_FROM_MS(12)) { gmax = t - last; debugf("KOF TF GAP %lu us frame %lu from %p to %p\n", (unsigned long)TICKS_TO_US(t - last), (unsigned long)frame, last_ra, tf_feed_ra); }
+      last = t; last_ra = tf_feed_ra; tf_feed_ra = 0; }
+#endif
     queue_look(t);
     if (!mix_on) { mix_on = true; todo = 1 << 20; }
     else {
