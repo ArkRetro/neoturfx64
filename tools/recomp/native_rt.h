@@ -191,7 +191,7 @@ uint32_t p1_vblank(uint32_t pc);
 uint32_t p1_irq2(uint32_t pc);
 int p1_again(void);   /* (p1hw.c p1_repeat: more VBlanks at the same wait) */
 void p1_irq_end(void);   /* (p1hw.c p1_in_irq: the handlers' reads apart from the logic's) */
-extern int p1_clock; int p1_tp_pass(void); void nat_p1_delay(uint32_t cyc); extern int32_t p1_hcyc; uint32_t p1_irq2_late(uint32_t pc);   /* (P2: p1hw.c) */
+extern int p1_clock, p1_timer; int p1_tp_pass(void); void nat_p1_delay(uint32_t cyc); extern int32_t p1_hcyc; uint32_t p1_irq2_late(uint32_t pc);   /* (P2: p1hw.c) */
 static void nat_p1_take_r(uint32_t pc);
 #endif
 NAT_SHARED void nat_fatal(const char *why, uint32_t pc) {
@@ -533,7 +533,7 @@ static void nat_p1_handler_r(uint32_t v, uint32_t pc) {
     if (nat_ret != pc) { p1_irq_end(); nat_p1_left = nat_ret; longjmp(nat_jb, 4); }
 }
 static void nat_p1_take_r(uint32_t pc) {
-    if (p1_clock) { uint32_t w; while ((w = p1_irq2_late(pc))) nat_p1_handler_r(w, pc); }   /* (P2: p1hw.c) */
+    if (p1_clock || p1_timer) { uint32_t w; while ((w = p1_irq2_late(pc))) nat_p1_handler_r(w, pc); }   /* (P2: p1hw.c) */
     do {
         uint32_t v = p1_vblank(pc);
         if (v) nat_p1_handler_r(v, pc);

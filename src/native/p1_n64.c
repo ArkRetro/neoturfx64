@@ -324,10 +324,14 @@ void kof98_native_reset(void) {
     NEO.irq2ctrl = st->irq2ctrl; NEO.bank_base = st->bank_base; p1_reply = st->reply;
     debugf("KOF P1 start: cycle %llu, controls' reads %lu, bank %06lx latch %02x\n", (unsigned long long)st->cyc, (unsigned long)in_n,
            (unsigned long)st->bank_base, st->latch);
+#ifdef GAME_TURFMAST
+    const uint32_t irq2_count = __builtin_bswap32(st->irq2_count); const int32_t irq2_next = (int32_t)__builtin_bswap32((uint32_t)st->irq2_next); const uint64_t cyc = st->cyc;
+#endif
     free(st);
     if (p1_ovl_init) p1_ovl_init();
 #ifdef GAME_TURFMAST
     extern uint16_t p1_open_bus(uint32_t a); nhw_unmapped = p1_open_bus;
+    p1_irq2_set(irq2_count, irq2_next, cyc);
 #endif
     p1_vblank_hook = on_vblank; p1_port_hook = on_port;
 #ifdef P1_SND

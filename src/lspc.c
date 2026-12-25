@@ -136,6 +136,9 @@ void lspc_pre_reset(void) {pre_ok=false;static unsigned fr;if (!(++fr%100)) fpri
 #else
 void lspc_pre_reset(void) {pre_ok=false;}
 #endif
+/* the rows a sprite is drawn with (both ways but the line by line one): past 0x20 its shrunk strip repeats every 2 * (zoom_y
+ * + 1) lines; at full size that is the 0x200 lines there are, the same lines as with 0x20 rows (a job for the RSP) */
+static inline int draw_rows(unsigned yc,int zoom_y) {const int r=yc&0x3f;return r>0x20 && zoom_y==0xff?0x20:r;}
 LSPC_HOT static void parse_scb3(const uint16_t *v) {
     pre_ok=false;
     int y=0,rows=0;nact=0;
@@ -874,7 +877,7 @@ static int chain_items(const uint16_t *v,int a0,int a1,int l,int nitems) {
         unsigned n=act_n[a];
         uint16_t yc=v[0x8200|n],zc=v[0x8000|n];
         if (yc&0x40) {x=(x+zoom_x+1)&0x1ff;zoom_x=(zc>>8)&0x0f;}
-        else {y=0x200-(yc>>7);x=v[0x8400|n]>>7;zoom_y=zc&0xff;zoom_x=(zc>>8)&0x0f;rows=yc&0x3f;}
+        else {y=0x200-(yc>>7);x=v[0x8400|n]>>7;zoom_y=zc&0xff;zoom_x=(zc>>8)&0x0f;rows=draw_rows(yc,zoom_y);}
         int skip=x>=0x140 && x<=0x1f0;
         if (l>LSPC_FIRST_LINE) {
             if (skip==askip[a] && (skip || (x==ax[a] && y==ay[a] && zoom_x==azx[a] && zoom_y==azy[a] && rows==arows[a]))) continue;
@@ -1156,10 +1159,10 @@ static inline __attribute__((always_inline)) uint64_t *rec_tiles(uint64_t *c,con
  * for its drawing and not for its list), equal lines joined into stretches; direct_sprites draws each of their sprites as
  * its tiles once and one job a stretch (the RSP keeps a sprite's tiles from job to job: rsp_rects.S TTAB,
  * lspc_jobs_run's table), and every other sprite as in a picture without writes. Only with 96 sprites or fewer on
- * every line, sprite 0 not written and no more than 0x20 rows: else the general path */
+ * every line, sprite 0 not written and no more than 0x20 rows (or full size): else the general path */
 #define RST_CHAINS 4
 typedef struct {uint8_t s0,s1;int16_t x,y;uint8_t rows;} rst_t;   /* lines s0..s1-1: the head's position and rows */
-static struct {int16_t h,e;uint16_t yc,xc,pyc;int n;rst_t r[END_LINE-LSPC_FIRST_LINE];} rst[RST_CHAINS];
+static struct {int16_t h,e;uint16_t yc,xc,pyc;bool full;int n;rst_t r[END_LINE-LSPC_FIRST_LINE];} rst[RST_CHAINS];
 static int nrst;
 uint32_t lspc_rst_stat[2];   /* pictures with writes taken here; not taken */
 __attribute__((noinline)) static bool rst_scan(const uint16_t *v,const lspc_write_t *w,int nw,int wi) {
@@ -1180,7 +1183,8 @@ __attribute__((noinline)) static bool rst_scan(const uint16_t *v,const lspc_writ
         if (!n) return false;
         for (k=nrst++;k && rst[k-1].h>(int)n;k--) rst[k]=rst[k-1];   /* (in sprite order) */
         rst[k].h=(int16_t)n;rst[k].e=(int16_t)e;rst[k].yc=rst[k].pyc=v[0x8200|n];rst[k].xc=v[0x8400|n];rst[k].n=0;
-        if ((rst[k].yc&0x3f)>0x20) return false;
+        rst[k].full=(v[0x8000|n]&0xff)==0xff;
+        if ((rst[k].yc&0x3f)>0x20 && !rst[k].full) return false;
     }
     if (!nrst) return false;
     /* the lists' lengths without those chains (items_pre's counts), then line by line with them */
@@ -1207,17 +1211,17 @@ __attribute__((noinline)) static bool rst_scan(const uint16_t *v,const lspc_writ
             const unsigned a=w[i].addr;
             for (int k=0;k<nrst;k++) if ((int)(a&0x1ff)==rst[k].h) {
                 if (a>=0x8400) rst[k].xc=w[i].data;
-                else {if ((w[i].data&0x3f)>0x20) return false;rst[k].yc=w[i].data;}
+                else {if ((w[i].data&0x3f)>0x20 && !rst[k].full) return false;rst[k].yc=w[i].data;}
             }
         }
         int cl=c;
         for (int k=0;k<nrst;k++) {
             const unsigned pr=rst[k].pyc&0x3f;
-            const bool on=pr && (pr==0x20 || ((l-(0x200-(rst[k].pyc>>7)))&0x1ff)<(int)pr*0x10);
+            const bool on=pr && (pr>=0x20 || ((l-(0x200-(rst[k].pyc>>7)))&0x1ff)<(int)pr*0x10);
             rst[k].pyc=rst[k].yc;
             if (!on) continue;
             cl+=rst[k].e-rst[k].h;
-            const int x=rst[k].xc>>7,y=0x200-(rst[k].yc>>7),rows=rst[k].yc&0x3f;
+            const int x=rst[k].xc>>7,y=0x200-(rst[k].yc>>7);int rows=rst[k].yc&0x3f;if (rows>0x20) rows=0x20;   /* (full size: direct_sprites) */
             rst_t *u=&rst[k].r[rst[k].n-1];
             if (rst[k].n && u->s1==l && u->x==x && u->y==y && u->rows==rows) {u->s1=(uint8_t)(l+1);continue;}
             u[1]=(rst_t){(uint8_t)l,(uint8_t)(l+1),(int16_t)x,(int16_t)y,(uint8_t)rows};rst[k].n++;
@@ -1251,7 +1255,7 @@ __attribute__((noinline)) static bool rst_chain(const lspc_state_t *st,int k,con
         const int r0=nruns;
         for (int g=0,g1;g<nr;g=g1) {   /* stretches with the same y and rows: one set of tiles */
             const int y=r[g].y,rows=r[g].rows,lim=rows==0 || rows>=0x20?0x200:rows*0x10;
-            uint32_t m=0;int nv=0;
+            int lo=END_LINE,hi=0,nv=0;
             for (g1=g;g1<nr && r[g1].y==y && r[g1].rows==rows;g1++) {
                 const int x=(r[g1].x+dx)&0x1ff;
                 if (x>=LSPC_SCREEN_W && x<=over) continue;
@@ -1260,9 +1264,13 @@ __attribute__((noinline)) static bool rst_chain(const lspc_state_t *st,int k,con
                 if (b>w1) b=w1;
                 if (a>=b) continue;
                 nv++;
-                m|=tiles_of(zoomy+(zoom_y<<8),zpres[zoom_y],false,(a-y)&0x1ff,b-a,lim);
+                if (a<lo) lo=a;
+                hi=b;
             }
-            if (!nv || !m) continue;
+            if (!nv) continue;
+            /* (the tiles of the lines from the first stretch on the screen to the last: those between them too) */
+            const uint32_t m=tiles_of(zoomy+(zoom_y<<8),zpres[zoom_y],false,(lo-y)&0x1ff,hi-lo,lim);
+            if (!m) continue;
 #ifdef DIRECT_RECS
             if (rec) {
                 if (rdp_nrec+9+nv>RDP_REC_CAP_JOBS) return false;
@@ -1375,7 +1383,7 @@ LSPC_HOT static int direct_sprites(lspc_state_t *st,const uint8_t *zoomy,uint32_
         }
         const uint16_t yc=v[0x8200|n],zc=v[0x8000|n];
         if (yc&0x40) {x=(x+zoom_x+1)&0x1ff;zoom_x=(zc>>8)&0x0f;}
-        else {y=0x200-(yc>>7);x=v[0x8400|n]>>7;zoom_y=zc&0xff;zoom_x=(zc>>8)&0x0f;rows=yc&0x3f;}
+        else {y=0x200-(yc>>7);x=v[0x8400|n]>>7;zoom_y=zc&0xff;zoom_x=(zc>>8)&0x0f;rows=draw_rows(yc,zoom_y);}
         if (x>=0x140 && x<=0x1f0) continue;
         /* up to two pieces (the wrap-around at 0x200), each cut to the window */
         int pa[2],pb[2],np=1;
@@ -1565,7 +1573,7 @@ LSPC_HOT static int build_sprites(lspc_state_t *st,const lspc_write_t *w,int nw,
             uint16_t n=list[idx]&0x1ff;
             uint16_t yc=v[0x8200|n],zc=v[0x8000|n];
             if (yc&0x40) {x=(x+zoom_x+1)&0x1ff;zoom_x=(zc>>8)&0x0f;}
-            else {y=0x200-(yc>>7);x=v[0x8400|n]>>7;zoom_y=zc&0xff;zoom_x=(zc>>8)&0x0f;rows=yc&0x3f;}
+            else {y=0x200-(yc>>7);x=v[0x8400|n]>>7;zoom_y=zc&0xff;zoom_x=(zc>>8)&0x0f;rows=draw_rows(yc,zoom_y);}
             if (x>=0x140 && x<=0x1f0) continue;
             uint16_t slot=idx<count?n:EXTRA_SLOT,in=idx<count?n:EXTRA_ITEM;
             int k=last_item[slot];
