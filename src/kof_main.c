@@ -406,10 +406,12 @@ static uint16_t port_cb(uint32_t addr) {
  * stick. The dead zone and the diagonals are the port's: libdragon's joypad_get_direction(JOYPAD_2D_STICK), each
  * axis past JOYPAD_RANGE_N64_STICK_MAX / 2 (45 of 90), both for a diagonal; its bits are OR'ed with the D-pad's and
  * nothing else of the stick reaches the 68000. */
-#if defined GAME_PULSTAR
+#if defined GAME_PULSTAR || defined GAME_TURFMAST   /* (turfmast: docs/CONTROLES.md, the same map without Z) */
 #define PAD_ANALOG_STICK 1
 #define PAD_NEO_A(b) ((b).a)
+#if defined GAME_PULSTAR
 #define PAD_AUTOFIRE(b) ((b).z)
+#endif
 #define PAD_NEO_B(b) ((b).b)
 #define PAD_NEO_C(b) ((b).c_left)
 #define PAD_NEO_D(b) ((b).c_down)
