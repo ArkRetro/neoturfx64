@@ -19,7 +19,9 @@ region (ROM_LOAD16_BYTE); the logo tiles are in the bank named by the header byt
    normals on curves and hard normals on corners. The mesh must be a closed,
    consistently wound 2-manifold.
 3. The jingle is cut from the capture's PCM, from the BIOS sound command $02
-   (play eyecatch music) to the end of its tail, and converted to WAV64.
+   (play eyecatch music) to the end of its tail, at MAME's level (as every
+   other sound of the game) and brought from the YM2610's 55,556 Hz to the
+   console DAC's 32,006.45 Hz as tools/turf_pack.py does (docs/LOGO_NEOGEO.md).
 
 Outputs (ROM-derived, outside Git): build/kof98/logo/neogeo-logo.mesh,
 neogeo-jingle.wav64, neogeo-logo.json, and build/logo-preview/*.png for
@@ -259,7 +261,6 @@ def main():
     p.add_argument('--frame',type=int,default=400,help='Dumped frame with the flat logo')
     p.add_argument('--tolerance',type=float,default=0.45,help='Outline simplification (pixels)')
     p.add_argument('--depth',type=float,default=14.0,help='Extrusion depth (pixels)')
-    p.add_argument('--gain',type=float,default=4.0,help='Jingle gain (the capture plays it far below the game music)')
     p.add_argument('--no-preview',action='store_true')
     p.add_argument('--game',default=os.environ.get('GAME','turfmast'))
     a=p.parse_args();cap=a.capture
@@ -334,14 +335,17 @@ def main():
     level=np.abs(pcm.astype(int)).max(1);loud=np.nonzero(level[first:]>64)[0]
     onset=first+int(loud[0]);gap=np.diff(loud);stop=np.nonzero(gap>rate//4)[0]
     end=first+int(loud[stop[0]] if len(stop) else loud[-1])+rate//20
-    clip=pcm[first:end].astype(np.float64)*a.gain
-    peak=np.abs(clip).max();assert peak<32767,('Jingle gain clips',peak)
-    clip=clip.astype(np.int16);fade=min(len(clip),rate//50)
+    # The file's nominal rate stays 32000: the mixer's step (12 fraction bits, 32000 over audio_get_frequency()'s 31995)
+    # truncates to exactly 1, so the DAC plays these samples one by one at its real rate.
+    from turf_pack import resample,DAC_HI
+    assert rate==55556,('capture at the YM2610 rate (tools/mame/run_neogeo_eyecatch.py)',rate)
+    clip=resample(pcm[first:end],DAC_HI/rate);peak=np.abs(clip.astype(int)).max();assert peak<32767,('Jingle clips',peak)
+    fade=min(len(clip),32000//50)
     clip[-fade:]=(clip[-fade:]*np.linspace(1,0,fade)[:,None]).astype(np.int16)
     with wave.open(str(out/'neogeo-jingle.wav'),'wb') as w:
-        w.setnchannels(2);w.setsampwidth(2);w.setframerate(rate);w.writeframes(clip.tobytes())
+        w.setnchannels(2);w.setsampwidth(2);w.setframerate(32000);w.writeframes(clip.tobytes())
     conv=os.path.join(os.environ.get('N64_INST','/workspace/toolchains/package/opt/libdragon'),'bin/audioconv64')
-    subprocess.run([conv,'--wav-resample','32000','--wav-compress','0','--wav-loop','false','-o',str(out),str(out/'neogeo-jingle.wav')],check=True,stdout=subprocess.DEVNULL)
+    subprocess.run([conv,'--wav-compress','0','--wav-loop','false','-o',str(out),str(out/'neogeo-jingle.wav')],check=True,stdout=subprocess.DEVNULL)
     sha=lambda q:hashlib.sha256(q.read_bytes()).hexdigest()
     meta=dict(source='Neo Geo BIOS eyecatch (euro BIOS, MAME capture, header byte 0x114 cleared in emulation)',
               cartridge_eyecatch_flag=flag,tile_bank=bank,palette=palette,layout_columns=len(cols),
@@ -350,7 +354,7 @@ def main():
               outline=dict(loops=len(loops),raw_points=raw,points=sum(len(l) for l in loops),tolerance=a.tolerance),
               mesh=dict(vertices=len(verts),triangles=len(tris),cap_points=len(cap_points),cap_triangles=len(cap_tris),side_edges=len(side),closed_edges=edges,width=width,height=height,depth=a.depth),
               jingle=dict(command_frame=start_frame,first_sample=first,onset_sample=onset,end_sample=end,rate=rate,
-                          seconds=round((end-first)/rate,3),gain=a.gain,peak=int(peak)),
+                          seconds=round((end-first)/rate,3),gain=1.0,dac_rate=DAC_HI,peak=int(peak)),
               mesh_sha256=sha(out/'neogeo-logo.mesh'),wav64_sha256=sha(out/'neogeo-jingle.wav64'),
               capture_audio_sha256=sha(cap/'reference.wav'))
     (out/'neogeo-logo.json').write_text(json.dumps(meta,indent=2)+'\n')

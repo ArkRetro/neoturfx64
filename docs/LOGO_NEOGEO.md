@@ -54,3 +54,25 @@ emulación; su tiempo por fotograma se mide con `tools/test_logo_ares.py`.
 - Jingle presente (`audio=1`); el logo termina a los 9 653 ms y la máquina se enciende después, desde el reset.
 - ares avisa de cinco escrituras de DMA de la RSP a líneas en caché (0x21f1b0-0x21f220) durante el logo; no cambian
   nada de lo que se comprueba después. Pendiente de mirar si salen también en el port de MSX.
+
+## Neo Turf Masters: la sintonía a la frecuencia del chip
+
+La sintonía sonaba áspera. Se capturaba a 48 kHz, y el remuestreador de MAME pliega los armónicos del YM2610
+(55 556 Hz) dentro de la banda; después pasaba a 32 kHz con `audioconv64` y llevaba una ganancia ×4 puesta a mano.
+Ahora `run_neogeo_eyecatch.py` captura a 55 556 Hz y `build_neogeo_logo.py` la lleva a los 32 006,45 Hz del DAC con
+`turf_pack.resample`, sin ganancia (el nivel de MAME, como el resto del juego). Necesita `P3_LIBSRC`.
+
+Muestras del cartucho frente a la captura a 55 556 Hz, señal/error en dB, cuatro ventanas de 1 s:
+
+| Banda (Hz) | antes | ahora |
+|---|---|---|
+| 50-1000 | 55-58 | 74-78 |
+| 1000-3000 | 41-43 | 64-67 |
+| 3000-6000 | 30-32 | 60-62 |
+| 6000-10000 | 20-25 | 58-59 |
+| 10000-14000 | 17-20 | 53-54 |
+
+Órdenes: `python3 tools/mame/run_neogeo_eyecatch.py --rom-dir /home/user/roms --output build/turfmast/eyecatch55
+--end-frame 860 --dump-frames 400,600,800,850` y `python3 tools/build_neogeo_logo.py build/turfmast/eyecatch55 --frame 400`.
+En ares: 541 fotogramas, 0 tardíos, sin saltos en el sonido. El remuestreador de ares tapa la diferencia en agudos:
+la comparación es de las muestras del fichero, no de la salida de ares. Falta oírla en consola.
