@@ -347,6 +347,10 @@ void p1_energy_step(void) { }
  * The player: BIOS status 0x10FDB6 + player = 1. So the START of a player who joins (status 0) reaches the BIOS.
  * Both presses are kept from the BIOS (0x380000) until released. */
 static uint8_t pz_prev, tz_hole, tz_ea6, tz_bit;
+/* the game's pause (0xD8EA) sends the effect 0x102E as it begins and as it ends: the port's too
+ * (src/audio/turf_sound.c, linked in the cartridge with sound only: weak) */
+extern void tf_sound_effect(uint16_t word) __attribute__((weak));
+static void tz_sound(void) { if (tf_sound_effect) tf_sound_effect(0x102E); }
 static void tz_track(void) {   /* the latch, once per step (the steps the pause does not run do not count) */
     if (!(NEO.ram[0xebbe] & 0x10)) tz_hole = 0;
     else if (NEO.ram[0x2ea6] && !tz_ea6) tz_hole = 1;
@@ -358,7 +362,7 @@ int p1_pause_begin(uint8_t start) {
     if (!e || !tz_hole) return 0;
     for (int p = 0; p < 2; p++)
         if ((e >> p & 1) && NEO.ram[0xfdb6 + p] == 1) {
-            tz_bit = (uint8_t)(1 << p); p1_pause_mask |= tz_bit; p1_pauses++;
+            tz_bit = (uint8_t)(1 << p); p1_pause_mask |= tz_bit; p1_pauses++; tz_sound();
             P1_LOG("KOF PAUSE on at VBlank %u (player %d, stroke %u)\n", (unsigned)p1_steps, p + 1, NEO.ram[0x7006]);
             return 1;
         }
@@ -367,7 +371,7 @@ int p1_pause_begin(uint8_t start) {
 int p1_pause_end(uint8_t start) {
     uint8_t e = start & (uint8_t)~pz_prev & tz_bit; pz_prev = start; p1_pause_mask &= start;
     if (!e) return 0;
-    p1_pause_mask |= tz_bit;
+    p1_pause_mask |= tz_bit; tz_sound();
     P1_LOG("KOF PAUSE off at VBlank %u\n", (unsigned)p1_steps);
     return 1;
 }

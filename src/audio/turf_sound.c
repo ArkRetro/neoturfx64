@@ -219,11 +219,13 @@ void p3_sound_frame(void) {
     for (tick_cyc += 202752; tick_cyc >= 71928; tick_cyc -= 71928) tick();   /* (a VBlank is 202 752 cycles of the 68000) */
 }
 
-static void do_cmd(uint8_t b) {
+static void do_cmd(uint16_t c) {
     if (!ready) return;
-#ifdef TF_SNDLOG   /* make TF_SNDLOG=1: each byte with the arcade frame it came in (snd_none.c's line) */
-    debugf("KOF SNDCMD %lu %02x\n", (unsigned long)frame, b);
+#ifdef TF_SNDLOG   /* make TF_SNDLOG=1: each byte with the arcade frame it came in (snd_none.c's line; a word: the port's own) */
+    debugf("KOF SNDCMD %lu %02x\n", (unsigned long)frame, c);
 #endif
+    if (c >= 0x100) { serial++; effect(c); return; }   /* tf_sound_effect: the word alone, the mode left as it is */
+    uint8_t b = (uint8_t)c;
     serial++;
     if (b == 0x03) {   /* the NMI's reset (1F4B) */
         stop_music(); stop_effects(); mode = 0; stop_next = false; f804 = f806 = 0xFFFF; f808 = false; return;
@@ -267,8 +269,8 @@ static void do_cmd(uint8_t b) {
  * left queued (tools/patch_mixer.py). The first call fills every buffer. */
 extern bool kof_mixer_split; extern void kof_mixer_finish(void);
 static short *wbuf; static int wpos; static uint32_t mix_last; static uint64_t mix_credit; static bool mix_on;
-static void do_cmd(uint8_t cmd);
-static struct { uint8_t cmd; uint32_t frame; } cq[64]; static int ncq;   /* the commands since the last mix */
+static void do_cmd(uint16_t cmd);
+static struct { uint16_t cmd; uint32_t frame; } cq[64]; static int ncq;   /* the commands since the last mix (>= 0x100: tf_sound_effect's words) */
 static void flush_cmds(void) {
     uint32_t now = frame;
     for (int i = 0; i < ncq; i++) { frame = cq[i].frame; do_cmd(cq[i].cmd); }
@@ -306,6 +308,12 @@ static void mix_end(void) {
 void p3_sound_cmd(uint8_t cmd) {
     if (ncq == (int)(sizeof cq / sizeof cq[0])) { mix_end(); flush_cmds(); }
     cq[ncq].cmd = cmd; cq[ncq++].frame = frame;
+}
+/* the port's own use of an effect (the pause's 102E, as the game's pause 0xD8EA sends it): its word played by the rules
+ * above without the mode byte, so the driver's mode the game's sound API counts on (its 0x10ECDE) stays */
+void tf_sound_effect(uint16_t word) {
+    if (ncq == (int)(sizeof cq / sizeof cq[0])) { mix_end(); flush_cmds(); }
+    cq[ncq].cmd = word; cq[ncq++].frame = frame;
 }
 uint32_t p3_sound_busy;   /* (ticks, since power-on: the updates that mixed) */
 void p3_sound_update(void) {

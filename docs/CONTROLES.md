@@ -85,7 +85,9 @@ SELECT en modo doméstico):
 - parpadea como el contador 0x102EA5: visible 24 cuadros de cada 32.
 
 Se dibuja sobre la imagen mostrada, sin escribir en la VRAM ni en la RAM del juego. La pausa del juego manda además el
-sonido 0x102E al entrar y al salir; la del port no lo manda todavía, porque el cartucho no tiene sonido.
+efecto 0x102E al entrar y al salir. La del port también lo hace: `tf_sound_effect` de `src/audio/turf_sound.c` lo
+reproduce con las reglas del driver, sin el byte de modo, para no cambiar el modo con el que cuenta la API de sonido
+del juego (0x10ECDE).
 
 **Probado en ares** con teclas reales (xdotool, mando 1):
 
