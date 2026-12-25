@@ -18,6 +18,14 @@
  * that nhw never runs its scheduler. NEO is nhw.c's. */
 #ifdef P1_NHW
 #include "native/nhw.h"
+/* the sound fed inside long steps (src/native/p1_n64.c kick_feed): the game kicks the watchdog in its long loops (its
+ * VRAM clear at 0x678, 12 192 kicks, ~100 ms), so the kick is where those steps can feed the AI; a COUNT compare,
+ * the call every 4 ms at most */
+#include "native/feed_poll.h"
+#ifdef N64
+uint32_t p1_kick_next; void (*p1_kick_poll)(void);
+#endif
+#define KICK_POLL() p1_feed_poll()
 #ifdef N64
 #include "kof_crash.h"
 #define P1_FAIL(...) kof_crashf("P1: " __VA_ARGS__)
@@ -365,10 +373,12 @@ static void tz_track(void) {   /* the latch, once per step (the steps the pause 
     else if (NEO.ram[0x2ea6] && !tz_ea6) tz_hole = 1;
     tz_ea6 = NEO.ram[0x2ea6];
 }
+extern const uint8_t kof_replay_on __attribute__((weak));   /* (src/kof_main.c, make KOF_REPLAY: no port pause, the
+                                                                 * capture's START presses are the arcade's, e.g. round_18's) */
 int p1_pause_begin(uint8_t start) {
     tz_track();
     uint8_t e = start & (uint8_t)~pz_prev & 3; pz_prev = start; p1_pause_mask &= start;
-    if (!e || !tz_hole) return 0;
+    if (!e || !tz_hole || &kof_replay_on) return 0;
     for (int p = 0; p < 2; p++)
         if ((e >> p & 1) && NEO.ram[0xfdb6 + p] == 1) {
             tz_bit = (uint8_t)(1 << p); p1_pause_mask |= tz_bit; p1_pauses++; tz_sound();
@@ -438,7 +448,7 @@ uint32_t mr32(uint32_t a) { uint32_t h = mr16(a); return h << 16 | mr16(a + 2); 
  * entry: kof_main.c's picture takes the frame-end mode, NEO.snap_aa_*) and the IRQ2 counter and acknowledge (no
  * scheduler); 1: done */
 static int own_w(uint32_t a, uint16_t d, int hi) {
-    if (a >= 0x300000 && a < 0x320000) { kick_at = p1_now; return 1; }   /* the watchdog */
+    if (a >= 0x300000 && a < 0x320000) { kick_at = p1_now; KICK_POLL(); return 1; }   /* the watchdog */
     if (a >= 0x320000 && a < 0x340000) {
         if (hi) snd_w((uint8_t)(d >> 8));
         return 1;

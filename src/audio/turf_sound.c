@@ -34,7 +34,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#define TF_FPS 59.185606   /* the arcade's VBlank: 24 MHz / 4 / 384 / 264 */
 typedef struct __attribute__((packed)) {
     uint16_t word; uint8_t kind, flags, group, tracks, prio[4]; uint32_t busy_us, samples; float freq; uint16_t stops[4];
 } tf_entry_t;
@@ -45,15 +44,17 @@ p3_sound_stats_t p3_sound_stats;
 static tf_entry_t *ent; static int nent;
 static uint8_t fade_tab[256];
 static wav64_t wav[CHANNELS / 2]; static bool wav_open[CHANNELS / 2];
-static uint32_t rate;
+static uint32_t rate; static float dac_hz;   /* (the mixer's rate asked, and the DAC's real one) */
 static bool ready;
 static uint32_t frame;
 static uint8_t mode;          /* F81C */
+static uint8_t f81b;          /* F81B: the last value byte */
 static bool stop_next;        /* F816 */
 static uint32_t serial;       /* F819: one a byte */
-static struct { bool on, sound; uint16_t word; uint8_t prio, group; uint32_t serial, frame, busy_us; } slot[NSLOT];
+static struct { bool on, sound; uint16_t word; uint8_t prio, group; uint32_t serial, busy_us; uint64_t t0; } slot[NSLOT];
 static uint32_t f804 = 0xFFFF, f806 = 0xFFFF; static bool f808;   /* the master volume, its step, fade out */
-static uint32_t tick_cyc;     /* 68000 cycles toward the next tick */
+static uint64_t mixpos;       /* samples given to the mixer since power-on: the sound's own clock, as the Z80's is its own */
+static float tick_acc;        /* samples toward the next tick (4D40: a pass of the main loop, 71 928 cycles of the 68000's clock, 6 ms) */
 static uint16_t warned[64]; static int nwarned;
 
 static const tf_entry_t *find(uint16_t word) {
@@ -121,6 +122,30 @@ static void loop_fix(wav64_t *w) {
 }
 
 
+#ifdef TF_LOOPTEST   /* make TF_LOOPTEST=1 TF_AIDUMP=1 (development, tools/turf_aicheck.py --loops): at power-on every looping
+                     * item from 2 s before its loop's end, through the AI (dumped) for 4 s: the seam as the console
+                     * plays it. The time before is mixed and dropped (mixer_poll at full speed), so no 100 s wait */
+static void ai_dump(const short *b, int len, uint32_t n); static void play_pair(int ch, const tf_entry_t *e); static void stop_pair(int ch);
+static void loop_test(void) {
+    static short scratch[2 * 2048] __attribute__((aligned(16)));
+    int len = audio_get_buffer_length();
+    for (int i = 0; i < nent; i++) {
+        const tf_entry_t *e = &ent[i];
+        if (!(e->flags & 1)) continue;
+        play_pair(CH_MUSIC, e); mixer_ch_set_vol(CH_MUSIC, 1, 1);
+        double seam = (double)e->samples * 32000.0 / e->freq;   /* (the output sample of the loop's end, at the mixer's 32 kHz) */
+        uint32_t nff = seam > 64000 ? (uint32_t)((seam - 64000) / len) : 0;
+        for (uint32_t k = 0; k < nff; k++) mixer_poll(scratch, len);
+        debugf("KOF LOOPTEST %04x %lu %lu %lu\n", e->word, (unsigned long)p3_sound_stats.buffers, (unsigned long)(nff * (uint32_t)len), (unsigned long)len);
+        for (int k = 0; k < 4 * 32000 / len + 1; k++) {
+            short *b = audio_write_begin(); mixer_poll(b, len);
+            ai_dump(b, len, p3_sound_stats.buffers++); audio_write_end();
+        }
+        stop_pair(CH_MUSIC);
+    }
+    debugf("KOF LOOPTEST end\n");
+}
+#endif
 bool p3_sound_init(void) {
     FILE *f = fopen("rom:/tf/index.bin", "rb");
     if (!f) { debugf("TF SOUND no rom:/tf/index.bin: silent\n"); return false; }
@@ -133,10 +158,17 @@ bool p3_sound_init(void) {
     nent = (int)n;   /* (big-endian on both sides) */
     rate = 32000;
     audio_init(rate, 4);
+    {   /* the AI's real rate: its clock over audio.c's divider */
+        int clk = get_tv_type() == TV_PAL ? 49656530 : get_tv_type() == TV_MPAL ? 48628322 : 48681818;   /* (audio.c AI_*_DACRATE) */
+        dac_hz = (float)clk / (float)(((2 * clk / (int)rate) + 1) / 2);
+    }
     mixer_init(CHANNELS);
     for (int ch = 0; ch < CHANNELS; ch++) mixer_ch_set_limits(ch, 16, rate + rate / 64, 0);
     ready = true;
     debugf("TF SOUND %d commands\n", nent);
+#ifdef TF_LOOPTEST
+    loop_test();
+#endif
     return true;
 }
 
@@ -151,15 +183,21 @@ static void play_pair(int ch, const tf_entry_t *e) {
     snprintf(path, sizeof path, e->word == 0x0F ? "rom:/tf/%02X.wav64" : "rom:/tf/%04X.wav64", e->word);   /* (tools/turf_pack.py: 0F, then 0022-0033, 10xx, 11xx) */
     wav64_open(&wav[w], path); wav_open[w] = true;
     loop_fix(&wav[w]);
-    wav[w].wave.frequency = e->freq;   /* (a looping file's own rate, a hair off 32000 / 24000: tools/turf_pack.py) */
+    /* the file's rate (tools/turf_pack.py: the DAC's, 32 006.45 Hz, or 3/4 of it; a loop a hair off). The mixer's step
+     * (12 fraction bits, truncated: mixer.c MIXER_FX64) is the rate over audio_get_frequency(), which says 31 995 while
+     * the AI's divider plays 32 006.45 (audio.c): a 32 kHz file came out 202 ppm fast. The step wanted is the file's
+     * rate over the DAC's, to the nearest 1/4096; the rate given is the middle of that step's interval */
+    { float st = (float)(int)(e->freq / dac_hz * 4096.0f + 0.5f);   /* (rounded by hand: libm's rintf is in a .text the P1 layout has no room for) */
+      wav[w].wave.frequency = (st + 0.5f) / 4096.0f * (float)audio_get_frequency(); }
     wav64_play(&wav[w], ch);
     if (ch == CH_MUSIC) { float g = (float)(f804 >> 8) / 255.0f; mixer_ch_set_vol(ch, g, g); }   /* (a stereo pair: only its first channel takes a volume) */
+    else mixer_ch_set_vol(ch, e->flags & 8 ? 0.0f : 1.0f, e->flags & 4 ? 0.0f : 1.0f);   /* (a sound panned to one side: mono, to that side only, tools/turf_pack.py) */
     p3_sound_stats.played++;
 }
 
 static bool slot_busy(int i) {
     if (!slot[i].on) return false;
-    if ((uint64_t)(frame - slot[i].frame) * 1000000u >= (uint64_t)slot[i].busy_us * TF_FPS) { slot[i].on = false; }
+    if ((float)(mixpos - slot[i].t0) >= (float)slot[i].busy_us * dac_hz * 1e-6f) { slot[i].on = false; }   /* (its track's time, on the sound's clock) */
     return slot[i].on;
 }
 static void slot_end(int i) {   /* 578D / 5210: the slot's track ends; its sound with it */
@@ -186,7 +224,7 @@ static int alloc(uint8_t D, uint8_t E) {   /* 50DB */
     if (h == 1) slot_end(pick);
     return h ? pick : -1;
 }
-static void effect(uint16_t word) {   /* 507B */
+static void effect(uint16_t word, uint16_t sword) {   /* 507B; sword: the slots' word, F81C << 8 | F81B (52D0) */
     const tf_entry_t *e = find(word);
     if (!e || e->kind == KIND_SONG) { p3_sound_stats.ignored++; warn(word, "not in the pack: nothing plays"); return; }
     for (int k = 0; k < 4; k++) stop_word(e->stops[k]);
@@ -194,8 +232,8 @@ static void effect(uint16_t word) {   /* 507B */
     for (int t = 0; t < e->tracks; t++) {
         int s = alloc(e->group, e->prio[t]);
         if (s < 0) continue;
-        slot[s].on = true; slot[s].sound = false; slot[s].word = word; slot[s].prio = e->prio[t]; slot[s].group = e->group;
-        slot[s].serial = serial; slot[s].frame = frame; slot[s].busy_us = e->busy_us;
+        slot[s].on = true; slot[s].sound = false; slot[s].word = sword; slot[s].prio = e->prio[t]; slot[s].group = e->group;
+        slot[s].serial = serial; slot[s].t0 = mixpos; slot[s].busy_us = e->busy_us;
         if (first < 0) first = s;
     }
     if (first < 0) { p3_sound_stats.dropped++; return; }
@@ -216,19 +254,19 @@ static void tick(void) {   /* 4D40, once a pass of the main loop */
 }
 void p3_sound_frame(void) {
     frame++;
-    for (tick_cyc += 202752; tick_cyc >= 71928; tick_cyc -= 71928) tick();   /* (a VBlank is 202 752 cycles of the 68000) */
 }
 
+static short *wbuf; static int wpos;   /* (the buffer being mixed, below) */
 static void do_cmd(uint16_t c) {
     if (!ready) return;
 #ifdef TF_SNDLOG   /* make TF_SNDLOG=1: each byte with the arcade frame it came in (snd_none.c's line; a word: the port's own) */
-    debugf("KOF SNDCMD %lu %02x\n", (unsigned long)frame, c);
+    debugf("KOF SNDCMD %lu %02x %lu\n", (unsigned long)frame, c, (unsigned long)(p3_sound_stats.buffers * (uint32_t)audio_get_buffer_length() + (wbuf ? (uint32_t)wpos : 0)));   /* (the sample it starts at) */
 #endif
-    if (c >= 0x100) { serial++; effect(c); return; }   /* tf_sound_effect: the word alone, the mode left as it is */
+    if (c >= 0x100) { serial++; effect(c, c); return; }   /* tf_sound_effect: the word alone, the mode left as it is */
     uint8_t b = (uint8_t)c;
     serial++;
     if (b == 0x03) {   /* the NMI's reset (1F4B) */
-        stop_music(); stop_effects(); mode = 0; stop_next = false; f804 = f806 = 0xFFFF; f808 = false; return;
+        stop_music(); stop_effects(); mode = 0; f81b = 0; stop_next = false; f804 = f806 = 0xFFFF; f808 = false; return;   /* (the restart's 2040: F81B, F81C 0) */
     }
     if (b == 0x01) return;   /* the NMI's bank switch (1F0A): the BIOS's */
     if (b < 0x20) {
@@ -239,17 +277,18 @@ static void do_cmd(uint16_t c) {
         case 0x05: stop_music(); break;
         case 0x06: stop_effects(); break;
         case 0x0C: stop_next = true; break;
-        case 0x0F: effect(0x000F); break;
+        case 0x0F: effect(0x000F, (uint16_t)(mode << 8 | f81b)); break;   /* (2156: F81B and F81C as they were, the slot's word) */
         default: break;
         }
         return;
     }
     uint8_t n = (uint8_t)(b - 0x20);
+    f81b = b;   /* (205B -> 2096: every value byte) */
     if (mode >= 0x10) {
         uint16_t word = (uint16_t)(mode << 8 | b);
         if (stop_next) { stop_next = false; stop_word(word); return; }   /* 2115 */
         if (mode >= 0x12) { warn(word, "mode 12-1F: 10's table"); word = (uint16_t)(0x1000 | b); }
-        effect(word);
+        effect(word, (uint16_t)(mode << 8 | b));
         return;
     }
     switch (mode) {
@@ -268,7 +307,7 @@ static void do_cmd(uint16_t c) {
  * after a wait) into the buffer being written, in pieces of 8 samples; under 256 it waits for the next call. The last piece is
  * left queued (tools/patch_mixer.py). The first call fills every buffer. */
 extern bool kof_mixer_split; extern void kof_mixer_finish(void);
-static short *wbuf; static int wpos; static uint32_t mix_last; static uint64_t mix_credit; static bool mix_on;
+static uint32_t mix_last; static uint64_t mix_credit; static bool mix_on;
 static void do_cmd(uint16_t cmd);
 static struct { uint16_t cmd; uint32_t frame; } cq[64]; static int ncq;   /* the commands since the last mix (>= 0x100: tf_sound_effect's words) */
 static void flush_cmds(void) {
@@ -287,10 +326,11 @@ static void queue_put(int len) {
     play_frac += buf_ticks - (uint32_t)buf_ticks; play_end += (uint32_t)buf_ticks;
     if (play_frac >= 1) { play_frac -= 1; play_end++; }
 }
+uint32_t tf_gap_max, tf_gap_at, tf_depth_max, tf_depth_n; uint64_t tf_depth_sum;   /* (src/native/p1_n64.c's KOF TF AUDIO line) */
 static void queue_look(uint32_t t) {
     if (!p3_sound_stats.buffers) return;
     int32_t d = (int32_t)(play_end - t); if (d < 0) d = 0;
-    if (!P3_AI_BUSY()) p3_sound_stats.ai_dry++;
+    if (!P3_AI_BUSY()) { p3_sound_stats.ai_dry++; debugf("KOF TF DRY frame %lu queue_ms %ld\n", (unsigned long)frame, (long)TICKS_TO_MS((uint32_t)(t - play_end))); }   /* (rare: each cut, with how long the AI had been dry) */
     else if (d) {   /* the CPU's and the DAC's clocks drift apart (two crystals): what the AI has left of its buffer puts it right, whole
                      * buffers apart, to the nearest */
         int32_t b = (int32_t)buf_ticks, e = (int32_t)(buf_ticks * P3_AI_LEFT() / (4 * audio_get_buffer_length())) - d % b;
@@ -298,11 +338,32 @@ static void queue_look(uint32_t t) {
         play_end += (uint32_t)e; d += e; if (d < 0) d = 0;
     }
     if ((uint32_t)d < p3_sound_stats.depth_min) p3_sound_stats.depth_min = (uint32_t)d;
+    tf_depth_sum += (uint32_t)d; tf_depth_n++; if ((uint32_t)d > tf_depth_max) tf_depth_max = (uint32_t)d;
     if ((uint32_t)d < pan_low) pan_low = (uint32_t)d;
 }
+#ifdef TF_AIDUMP   /* make TF_AIDUMP=1 (development: tools/turf_aicheck.py): each buffer handed to the AI, as "KOF AI n ms_left
+                    * base64" (n from 0; ms_left: the AI's queue before it, the play_end of queue_look), its samples
+                    * big-endian L R pairs as libdragon has them */
+static void ai_dump(const short *b, int len, uint32_t n) {
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static char o[4 * 1280 * 4 / 3 + 64];   /* (libdragon's buffer at 32 kHz: 1280 samples) */
+    const uint8_t *p = (const uint8_t *)b; int m = len * 4, k = 0;
+    int32_t d = (int32_t)(play_end - TICKS_READ()); if (d < 0) d = 0;
+    k = sprintf(o, "KOF AI %lu %lu ", (unsigned long)n, (unsigned long)TICKS_TO_US((uint32_t)d) / 1000);
+    for (int i = 0; i < m; i += 3) {   /* (the last group zero-padded: the reader takes len * 4 bytes) */
+        uint32_t v = (uint32_t)p[i] << 16 | (uint32_t)(i + 1 < m ? p[i + 1] : 0) << 8 | (i + 2 < m ? p[i + 2] : 0);
+        o[k++] = t[v >> 18]; o[k++] = t[v >> 12 & 63]; o[k++] = t[v >> 6 & 63]; o[k++] = t[v & 63];
+        if (k > (int)sizeof o - 8) break;
+    }
+    o[k++] = '\n'; o[k] = 0; fputs(o, stderr);
+}
+#endif
 static void mix_end(void) {
     kof_mixer_finish();
     if (!wbuf || wpos < audio_get_buffer_length()) return;
+#ifdef TF_AIDUMP
+    ai_dump(wbuf, wpos, p3_sound_stats.buffers);
+#endif
     queue_put(wpos); audio_write_end(); wbuf = NULL; p3_sound_stats.buffers++;
 }
 void p3_sound_cmd(uint8_t cmd) {
@@ -320,6 +381,7 @@ void p3_sound_update(void) {
     if (!ready) { ncq = 0; return; }
     uint32_t t = TICKS_READ();
     int len = audio_get_buffer_length(), todo;
+    { static uint32_t last; if (last && t - last > tf_gap_max) { tf_gap_max = t - last; tf_gap_at = frame; } last = t; }
     queue_look(t);
     if (!mix_on) { mix_on = true; todo = 1 << 20; }
     else {
@@ -340,8 +402,14 @@ void p3_sound_update(void) {
             wbuf = audio_write_begin(); wpos = 0;
         }
         int k = len - wpos < todo ? len - wpos : todo;
+        /* the driver's ticks (4D40) on the sound's clock: while the volume moves, a piece ends at the next tick, so
+         * each step of F805 starts at its own sample (8-sample pieces, the split mixing's) */
+        const float per_tick = 71928.0f / 12000000.0f * dac_hz;
+        bool moving = f808 ? f804 != 0 : (f804 >> 8) != 0xFF;
+        if (moving) { int t = ((int)(per_tick - tick_acc) + 7) & ~7; if (t < 8) t = 8; if (t < k) k = t; }
         kof_mixer_split = true; mixer_poll(wbuf + 2 * wpos, k); kof_mixer_split = false;
-        wpos += k; todo -= k;
+        wpos += k; todo -= k; mixpos += (uint64_t)k;
+        for (tick_acc += (float)k; tick_acc >= per_tick; tick_acc -= per_tick) tick();
     }
     p3_sound_busy += TICKS_READ() - t;
 }

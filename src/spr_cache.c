@@ -7,6 +7,7 @@
 #include "lspc.h"
 #include "blk_pack.h"
 #include "blk_read.h"
+#include "native/feed_poll.h"
 /* src/spr_cache.h */
 LSPC_HOT_DATA(2) spr_cache_stats_t spr_cache_stats;
 static uint32_t rom,ntiles,nblocks,*offsets;
@@ -108,6 +109,7 @@ static bool decode_blk(uint32_t b) {
     uint8_t *dst=slots+(size_t)block_slot[b]*slot_bytes;
     for (uint32_t k=0;k<slot_bytes;k+=16) {__asm__ volatile("cache 0x0D,0(%0)"::"r"(dst+k));SPR_POISON(dst+k);}
     if (!blk_read(&blk,b,dst,staging[0])) {debugf("KOF ERROR: sprite block %lu does not decode\n",(unsigned long)b);return false;}
+    p1_feed_poll();   /* (src/native/feed_poll.h: the sound fed between the blocks of a long load) */
     data_cache_hit_writeback(dst,KOF_SPR_BLOCK_BYTES);
     spr_cache_stats.in_bytes+=blk.off[b+1]-blk.off[b];spr_cache_stats.out_bytes+=KOF_SPR_BLOCK_BYTES;
     uint32_t t=TICKS_READ()-t0;if (t>decode_max) decode_max=t;

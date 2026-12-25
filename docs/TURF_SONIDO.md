@@ -305,7 +305,13 @@ YM2610, ni síntesis FM. El §6 explica cómo se hizo y el §7 recoge las desvia
 
 ### Qué se grabó
 
-Se grabaron las 186 órdenes que usa el juego, más la moneda 0F. Las canciones 2C, 2E y 31 y los 255 efectos que no
+Se grabaron las 186 órdenes que usa el juego, más la moneda 0F. En el cartucho, sin embargo, el juego mandó 1021 y
+10B0 (repetición de `round_18`) y 1028 (pulsaciones reales), que no salían en ninguna captura: vienen de las 46
+llamadas que toman la palabra de tablas (§2).
+
+Por eso el paquete lleva ahora todos los efectos de las tablas del driver: 423, más la moneda y las 15 canciones, 441
+órdenes. Con la regla de los lados (abajo) ocupa 35,5 MB, menos que antes con solo 186. 2C, 2E y 31 siguen fuera:
+ninguna llamada ni captura las pide. Las canciones 2C, 2E y 31 y los 255 efectos que no
 se usan quedan fuera, igual que en el §2.
 
 Tres órdenes no tienen nada que grabar:
@@ -319,19 +325,43 @@ Tres órdenes no tienen nada que grabar:
 
 - **Canales.** Va en mono si en la grabación L = R muestra a muestra: 140 efectos y la moneda. Son efectos de uno o
   dos canales ADPCM-A con panorama centrado. Ningún efecto sale solo por la izquierda o solo por la derecha. Van en
-  estéreo los 19 efectos con L ≠ R (105C-105E, 1062, 1068-106E, 1071, 1072, 1077-107A, 1085, 1086) y las 15
-  canciones.
-- **Frecuencia.** Se remuestrea con el mismo convertidor de `p3_rate.py`, a razón exacta.
-  - 24 000 Hz si solo hay ADPCM-A. El contenido del chip es de 18 518 Hz, así que todo queda por debajo de 12 kHz.
-  - 32 000 Hz si hay FM, SSG o ADPCM-B.
+  estéreo las 15 canciones y los efectos con L ≠ R.
+  - Un efecto con todo en un lado (el otro por debajo de −40 dB, unos 2 LSB rms) va en mono, con la bandera 4
+    (izquierda) u 8 (derecha). El cartucho lo pone en ese lado solo, con el volumen del canal a (1, 0) o (0, 1).
+  - Son 24: 1071-1088, alternando izquierda y derecha.
+  - Quedan 32 en estéreo.
+- **Frecuencia.** Se remuestrea con el mismo convertidor de `p3_rate.py`, a razón exacta, a la frecuencia real del
+  DAC de la consola.
+  - `audio_init(32000)` pone el divisor de la AI en round(48 681 818 / 32 000) = 1521. Una consola NTSC reproduce,
+    por tanto, a 32 006,45 Hz.
+  - libdragon devuelve 31 995 en `audio_get_frequency()` y el mezclador calcula el paso con ese valor. Un fichero de
+    32 000 Hz salía así 202 ppm rápido.
+  - Los ficheros van ahora a 32 006,45 Hz si hay FM, SSG o ADPCM-B. Si solo hay ADPCM-A van a 3/4 de esa
+    frecuencia, 24 004,84 Hz: el contenido del chip es de 18 518 Hz, así que todo queda por debajo de 12 kHz.
+  - `turf_sound.c` pide para cada fichero el paso más cercano a su frecuencia dividida por la del DAC. El paso tiene
+    12 bits de fracción y libdragon lo trunca, así que el cartucho entrega a libdragon el centro del intervalo de
+    ese paso.
+  - Resultado: paso exacto (1 o 3/4) en todo lo que no tiene bucle. Los bucles quedan a −13…+6 ppm en las canciones
+    y a −90…+136 ppm en 105C-105F.
+- **Formato.** Cada fichero se descodifica en el anfitrión como lo hace la consola (`tools/wav64_dec.c`, con el
+  descodificador VADPCM de libdragon) y se compara con su entrada.
+  - El codificador VADPCM satura con las ondas cuadradas del SSG. La moneda 0F, por ejemplo, daba una SNR de
+    −0,6 dB y 118 muestras a fondo de escala, que se oían como chasquidos; la consola sacaba exactamente eso.
+  - Los ficheros que saturan o quedan por debajo de 20 dB de SNR van en PCM de 16 bits. Son 8, todos cortos: 0F,
+    1045, 104E, 104F, 1050, 1051, 1061 y 1067. 1073, 1076, 1077 y 1079 saturaban en estéreo, pero en mono no.
+  - El resto va en VADPCM, con una SNR de 20,3 dB como mínimo y 27 dB de mediana.
 - **Final.** Sin bucle, el corte acaba en la última muestra distinta de cero.
 - **Bucles.**
   - El fichero contiene [0, inicio + periodo).
   - El periodo se lleva al múltiplo de 16 más cercano a la nueva frecuencia y se reproduce a 55 556 · L'/L Hz: el
-    bucle dura lo mismo que en la grabación.
+    bucle dura lo mismo que en la grabación (hasta el error de paso indicado arriba).
+  - El inicio no va antes del primer sonido. La canción 24 empieza con 0,772 s de silencio que su segunda vuelta no
+    repite. Con el inicio en 0, la consola metía 0,6-0,8 s de silencio en cada vuelta (prueba de costuras, más
+    abajo).
   - El inicio se lleva a un múltiplo de 32.
   - `p3_loopchk --fix` escribe el estado del decodificador en el punto de bucle.
-- **Tamaño.** 31,0 MB: 18,7 MB de canciones y 12,2 MB de efectos. `turfmast-p1.z64` ocupa 39,0 MB.
+- **Tamaño.** 35,5 MB por las 441 órdenes, contando los ficheros en PCM (26,8 MB las 188 vistas en juego).
+  `turfmast-p1.z64` ocupa 44 MB.
 
 ### Bucles, medidos en la grabación (`tools/turf_loops.py`)
 
@@ -411,7 +441,10 @@ Un byte de 0x20 en adelante es el valor, según el modo:
      termina esa pista y toma la ranura.
    - Si no hay libre, toma la ocupada de mayor prioridad ≥ E (la última entre iguales).
 3. Una ranura queda ocupada durante el tiempo de pista de su orden. Es el `length` del modelo del catálogo:
-   ≥ la última muestra con sonido, con una mediana de +48 ms.
+   ≥ la última muestra con sonido, con una mediana de +48 ms. Se cuenta con el reloj del sonido: las muestras
+   entregadas al mezclador, como el Z80 cuenta con el suyo.
+   - La palabra de la ranura es F81C · 256 + F81B (52D0), como en el driver. La moneda guarda los F81B y F81C
+     anteriores (2156 no los cambia), y el reinicio 03 los pone a 0 (2040).
 4. El sonido va en el par de canales del mezclador de la ranura de la primera pista. Si esa ranura se reasigna o se
    para, el sonido se corta.
 
@@ -430,8 +463,12 @@ pista, número de pistas, palabras de parada y tiempo de ranura. Grupos de los e
 **Fundido 0A n (2185 → 4F88, 4D40).**
 - F808 = 1.
 - Paso = byte de 0x1500 + n, por 16 (FFFF si n = 0).
-- F804 baja ese paso en cada pasada del bucle principal, una por tick: 71 928 ciclos del 68000. El cartucho cuenta
-  los ticks con los 202 752 ciclos de cada VBlank.
+- F804 baja ese paso en cada pasada del bucle principal, una por tick: 71 928 ciclos del 68000 (6,0 ms).
+- El cartucho cuenta los ticks con el reloj del sonido: 191,85 muestras del DAC por tick.
+  - Mientras el volumen cambia, cada trozo de mezcla acaba en el tick siguiente, así que cada paso de F805 empieza en
+    su propia muestra.
+  - Antes los ticks se contaban por VBlank del juego. Con pasos más largos que un cuadro, el fundido iba más lento:
+    en la repetición, a 0,46 s del 0A A0, la ganancia era 0,868 frente a 0,722 del modelo.
 - El nivel de la música es L × F805 / 255 (tablas 0x1400 y 0x1500, 2D5C). En el cartucho es el volumen del canal de
   música: F805 / 255.
 - Pasos y duración desde FFFF:
@@ -458,6 +495,8 @@ make turfmast-p1.z64 P1_PLAY=1
   `p3_rate.py` (`docs/P3_SONIDO.md`).
 - El Makefile copia el paquete a `rom:/tf/` con `TF_SOUND`, que vale para turfmast con `P1_PLAY`. `TF_PACK` cambia
   el directorio del paquete.
+- `tools/wav64_dec.c` se compila con
+  `cc -O2 -I$LIBDRAGON/tools/audioconv64/vadpcm -o build/audio/p3/wav64_dec tools/wav64_dec.c`.
 
 **Prueba en ares** (`make TF_SNDLOG=1`, teclas reales).
 
@@ -470,13 +509,118 @@ Recorrido:
 6. En otra pasada, moneda y START del jugador 2: «MATCH PLAY FINALS».
 
 Resultado:
-- Sin errores: `TF SOUND 186 commands` y ninguna orden fuera del paquete.
+- Sin errores: `TF SOUND 186 commands` y ninguna orden fuera del paquete (entonces; ver «Qué se grabó»).
 - `KOF P2 TIME` por cada 1024 pasos:
   - played 20-25, dropped 0, ignored 0;
   - `snd_update` de 0,65 ms de media y 6,4 ms de máximo.
 - La AI se quedó sin datos 13-14 veces, 690-710 ms en total. Coincide con pasos largos de la lógica: el paso medio ya
   era de 19,2-19,6 ms sin sonido, y el máximo de 144-199 ms.
 - ares corre sin driver de audio, así que el sonido no se ha escuchado. Falta probarlo en la consola.
+
+### El sonido dentro de los pasos largos
+
+Los pasos largos son cargas de escena: hasta 161 ms aquí y hasta 253 ms en la recreativa, y 2,6 s el del encendido.
+Su tiempo se reparte así (`make TF_LPROF=1`, `tools/turf_lprof.py`; muestras cada 0,5 ms a partir de 25 ms dentro
+de un paso):
+- 25 %: el borrado de la VRAM del juego, `nf_000678` (0x678: 12 192 vueltas).
+- 30 %: sus escrituras al bus (`nat_w16_bus_c`, `mw8`, `own_w`).
+- 5 %: páginas P descomprimidas (`decompress_*`, `blk_read`).
+- 6 %: el dibujo por CPU de los primeros cuadros (`item_lines`).
+
+La AI se alimenta desde dentro de esos pasos con `p1_feed_poll()` (`src/native/feed_poll.h`):
+- Es una comparación con COUNT y, como mucho cada 4 ms, una llamada a `p3_sound_update`, que solo mezcla cuando
+  tiene 8 ms pendientes.
+- Se llama desde cuatro sitios:
+  - la patada al watchdog del juego (`own_w`), que el juego da en sus bucles largos (12 192 en el borrado de la
+    VRAM);
+  - cada página P (`rom_fetch`);
+  - cada bloque de sprites (`spr_cache`);
+  - cada elemento dibujado por la CPU (`lspc.c`).
+- Las otras compilaciones dejan `p1_kick_poll` en NULL (símbolo débil).
+- No se mezcla desde una interrupción.
+
+Repetición de `round_18` hasta el paso 9216 en ares, con contadores cada 1024 pasos. Escenas: atracción, título,
+instrucciones, selecciones, hoyo 1 con putt, clasificación y salida del hoyo 2. El encendido va incluido.
+
+| | Antes (sin alimentar dentro del paso) | Después |
+|---|---|---|
+| ai_dry | 3 (encendido) + 2-5 por cada 1024 pasos en las cargas | 0 en los 9216 pasos |
+| dry_ms | 218 en el encendido, 573-1849 en total | 0 |
+| resync | 0 | 0 |
+| depth_min | 0 ms (AI parada), 21 ms en el juego | 59 ms en el encendido, 61-69 ms en el juego |
+| Cola media / máxima | 97-109 / 125-156 ms | 96-106 / 125-139 ms |
+| Mayor hueco entre dos alimentaciones | 41-75 ms en el juego (sin el encendido: 288 ms) | 41 ms en el encendido, 18-25 ms en el juego |
+
+- **Latencia.** La cola no cambia: la profundidad sigue siendo la de los cuatro búferes de 1272 muestras de
+  libdragon. Del VBlank de la orden al DAC hay 72-122 ms, con una mediana de 98 ms (prueba de abajo).
+- **Pasos de 253 ms.** Como el hueco no depende de lo que dure el paso, un paso de 260 ms queda cubierto si su
+  trabajo pasa por esos cuatro sitios o por la espera del VI (`play_vblank`, que ya alimenta la AI). Un bucle de
+  espera nuevo del carril A debe llamar a `p1_feed_poll()`.
+
+### Lo que sale de la consola (`make TF_AIDUMP=1`, `tools/turf_aicheck.py`)
+
+Con `TF_AIDUMP` cada búfer entregado a la AI sale en el log, en base64. Cada orden sale con la muestra en la que
+empieza.
+
+**Repetición.** 60 s de `round_18`: atracción (canción 33), título (30), 8 monedas, instrucciones (32), selecciones
+(2A, 10D6, 1061, 10D7, 10BF, 10B8, 10BC), título del campo (2B, 11F5, 11EE), FINAL DAY (27), fundido 0A A0, hoyo 1
+(23, 11B3) y primer golpe.
+
+**Comparación.** Contra `-wavwrite` de MAME 0.264 con las mismas entradas (`run_probe.sh`, `probe_watch.lua
+KOF_REPLY=1`, 146 s emulados). Hay 61 de 66 órdenes emparejadas con MAME. La repetición se desincroniza en el
+primer golpe (el cartucho manda 1030 y MAME 1032), así que la comparación termina en el cuadro 2556.
+
+Resultados en 22 ventanas, una por orden que empieza un sonido (hasta 1 s o la orden siguiente):
+
+| Medida | Resultado |
+|---|---|
+| Colocación del elemento grabado en la salida, desde la muestra de la orden | 0,00 ms de mediana, máximo 0,03 ms |
+| Correlación con el elemento | mediana 0,996, mínimo 0,51 (un efecto sobre la música, 11EE) |
+| Moneda y canciones al empezar | 0,990-1,000 |
+| Deriva entre las dos mitades de la ventana | 0 ms (tono y velocidad); las dos de ±60-100 ms son ventanas con correlación 0,5 |
+| Nivel frente a MAME (L / R) | −0,09 / −0,09 dB de mediana, entre −1,2 y +3,0 dB |
+| Lados frente al elemento (los 3 estéreo con L ≠ R) | lado igual menos cruzado +0,09 a +0,69: no hay cambio de lados |
+| Saturación | 0 muestras a ≥ 32 700 (pico 32 492) |
+| Del VBlank de la orden a su primera muestra en el DAC | 72-122 ms, mediana 98 ms |
+
+Los +2,3/+2,6 dB (canción 33) y +2,9 dB (11F5) vienen de la cadencia:
+- en la recreativa esos bytes llegan cada 3 cuadros (764/765, 2430-2439), porque la lógica va a 20 pasos/s en esa
+  escena;
+- en el cartucho llegan en cuadros seguidos;
+- así que cada sonido empieza 2 cuadros antes respecto al anterior.
+
+Es lo que el carril A está igualando.
+
+**Fundido 0A A0 en la consola.** Ganancia de la salida frente a la canción 27 grabada, cada 20 ms: sigue a F805/255
+dentro de ±0,2 dB hasta la canción siguiente (0,48 s; 0,690 frente a 0,706 del modelo).
+
+**Moneda antes y después de pasarla a PCM.**
+- Antes: correlación 0,61 con su grabación, ráfagas de ±32 758 y +3,3 dB frente a MAME.
+- Después: correlación 1,000 y −0,1 dB.
+
+**Costuras de los bucles** (`make TF_LOOPTEST=1 TF_AIDUMP=1`, `turf_aicheck.py --loops`).
+- Cada elemento con bucle suena, al encender, desde 2 s antes del final de su vuelta. La parte anterior se mezcla y
+  se descarta.
+- En las 8 canciones, la salida es el fichero (descodificado en el anfitrión) con un paso exacto de 1:
+  - la diferencia máxima es de 4-6 LSB en los 4 s, y de 2-4 LSB en los 10 ms alrededor de la costura;
+  - la ganancia es 0,9997, el volumen del mezclador.
+  - El descodificador del RSP, el estado del bucle y la vuelta al inicio son, por tanto, exactos.
+- 105C-105F siguen al fichero con correlación local de 0,98-0,99. Derivan los −90…+136 ppm del paso.
+  105F, añadido con el resto de efectos, es otra nota repetida (periodo 0,5934 s).
+- Lo que el bucle no puede dar es la segunda vuelta de la grabación. Correlación de la salida, en los 200 ms tras la
+  costura, con la segunda vuelta grabada: −0,05 a 0,49. Antes de la costura, con la primera vuelta: 0,98-1,00. En
+  este driver cada pista hace su propio bucle (§4, punto 3; errores de tiempo en la tabla de bucles).
+
+**Lo que esto no cubre.**
+- El DAC y la salida analógica de una consola real: el volcado es lo que se entrega a la AI.
+- La velocidad de una consola real: ares no da la del N64, así que los contadores de la cola son de ares.
+- Ninguna escena después del primer golpe se compara con MAME, porque la repetición se desincroniza. Los contadores
+  de la cola sí llegan hasta el paso 9216.
+- Los sonidos que se cortan o se solapan con otros, salvo los de esta repetición.
+- Los efectos en un solo lado (1071-1088): no salen en la repetición. Los lados se comprobaron en el código
+  (bandera 4 → volumen (1, 0); bandera 8 → (0, 1)), no en la salida.
+- Los casos 1 y 2 del §4 (canales robados, ticks perdidos): en las ventanas con música es donde la correlación de la
+  mezcla con MAME baja (mediana 0,68).
 
 ## 7. Desviaciones (con cifras)
 
@@ -513,16 +657,20 @@ Resultado:
    - **Lo que el fundido no baja.** Al acabar el fundido, en el arcade siguen sonando a −15 dB las partes que no
      pasan por F805 (ADPCM-A y SSG en la canción 27). En el juego nunca se llega a oír: la orden siguiente (canción
      nueva o reinicio) llega antes del final.
-   - **Tick.** El cartucho fija el volumen una vez por VBlank, que son 2,82 ticks. Eso añade como máximo 0,2 dB en
-     0A C0.
-5. **Tiempo de ranura.** Sale del modelo del driver, no de la grabación. Una ranura que el driver libera al acabar
+   - **Tick.** El cartucho aplica cada tick en su propia muestra (§6). En la consola el fundido sigue al modelo
+     dentro de ±0,2 dB.
+5. **Tiempo de ranura.** Sale del modelo del driver, no de la grabación, y se cuenta con el reloj del sonido. Una ranura que el driver libera al acabar
    la pista mientras la nota sigue sonando se libera aquí a la vez que en el driver, pero el sonido grabado sigue
    hasta que otra pista toma la ranura.
 6. **Pistas de un mismo efecto.** El sonido entero va con la primera pista. Si la segunda pista de un efecto de dos
    pistas pierde su ranura, la grabación no se recorta. Afecta a 17 efectos de dos pistas.
-7. **Palabra de la moneda.** El driver guarda en la ranura de la moneda la palabra anterior (F81B y F81C no cambian
-   con 0F). Aquí se guarda 000F. Solo importaría para una parada o un 0C de esa palabra, y el juego no los manda.
-8. **Marcas** (punto 7, `tools/turf_marks_check.py`).
+   - No es un cambio pequeño. Haría falta grabar cada pista por separado, y para eso habría que tocar el driver o
+     escribir en su memoria, cosas que no se hacen.
+7. **Palabra de la moneda.** Corregida: la ranura guarda F81C · 256 + F81B, como el driver (§6).
+8. **Velocidad de los bucles.** El paso del mezclador tiene 12 bits de fracción. Las canciones con bucle van a
+   −13…+6 ppm de su frecuencia y 105C-105F a −90…+136 ppm, lo que suma como mucho 0,1 ms por vuelta. Lo que no
+   tiene bucle va con paso exacto.
+9. **Marcas** (punto 7, `tools/turf_marks_check.py`).
    - Respuestas de la tabla del carril A (`snd_proto.c`) frente a lo que leyó el 68000 en MAME:
      - `chain_boot`: 8 marcas, 1 lectura distinta, error máximo 1 cuadro.
      - `chain_hole1`: 3 marcas, 0 distintas.
