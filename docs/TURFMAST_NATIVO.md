@@ -143,6 +143,28 @@ ares, sin sonido, media de lógica más vídeo por paso, en ms (ventanas de 120 
 
 Contar cuesta de 0,08 a 0,14 ms por paso y 70 KB de código; el orden rehecho lo compensa, y deja la caché de sprites en 747 KB (antes 534).
 El orden depende del código: al cambiar la lista hay que volver a pasar `tools/turf_layout.sh`.
+Esos 747 KB eran de entonces. En el cartucho jugable de hoy la caché es de 496 KB, 422 ranuras.
+
+**Contar en todas las funciones, como Pulstar: medido y no adoptado.** `all` en `tools/turfmast_long.txt` hace que cuenten las 2928: 8408 puntos de
+control en vez de 4432 y 65 KB más de código. Con su propio orden de `.text` (el de ahora, reajustado, deja 279 KB de huecos y la caché no cabe):
+
+| | Título | Apuntar, hoyo 1 | Salida, hoyo 2 | Putt | Caché del jugable |
+|---|---|---|---|---|---|
+| La lista (lo que se entrega) | 11,07 | 10,24 | 10,23 | 10,30 | 422 ranuras |
+| Todas | 11,10 | 10,23 | 10,19 | 10,29 | 359 ranuras |
+
+* El tiempo no cambia. La partida de `chain_hole1` en el jugable (4826 pasos emparejados) sale 0,10 ms por paso más corta, con otro orden de `.text`; los 107 hash
+  de vídeo y RAM son iguales.
+* Contra MAME, `chain_hole1` y `chain_boot` dan lo mismo con las dos.
+* La caché pierde un 15 %. En la partida solo se nota en el primer cuadro del encendido (75 fallos en vez de 5, en el jugable), pero es el margen de las
+  escenas que no se han medido. Sin una partida que mejore, no se cambia.
+
+**Un defecto de regla, sin arreglar aquí.** Un bloque descuenta sus ciclos al empezar, y `nat_p1_long` toma la cuenta sin devolverle los que vienen
+después de su instrucción (`q` de `NAT_LCK`): la interrupción se cuenta hasta un bloque tarde. En Pulstar era visible y está arreglado (pulstar64,
+`a387ab9`). Aquí, probado en el anfitrión, los VBlanks de dentro de un paso siguen siendo 271 y 66; en `chain_hole1` los que caen a 16 bytes o menos
+del sitio de MAME pasan de 199 a 196. No se ha adoptado: sin los puntos exactos de Pulstar no mejora nada medido.
+También como allí, el arranque del juego no cuenta tiempo y los contadores de la BIOS (0x10FE8B, 0x10FEE4) van 4 VBlanks por detrás toda la partida. 4 es par:
+no cambia el turno de la BIOS.
 
 ### Lo que se podría llevar a Pulstar y KOF98
 
