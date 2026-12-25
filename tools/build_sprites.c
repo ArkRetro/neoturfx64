@@ -28,18 +28,19 @@ static void be32(uint8_t *p,uint32_t v) {p[0]=(uint8_t)(v>>24);p[1]=(uint8_t)(v>
 int main(int argc,char **argv) {
     size_t want_tiles=0;
     if (argc>2 && !strcmp(argv[1],"--tiles")) {want_tiles=strtoul(argv[2],0,0);argc-=2;argv+=2;}
-    if (argc!=10 && argc!=12) {fprintf(stderr,"usage: build_sprites [--tiles N] OUT C1..C8 [first count]\n");return 2;}
-    size_t sz[8];uint8_t *c[8];
-    for (int i=0;i<8;i++) {c[i]=load(argv[2+i],&sz[i]);if (sz[i]!=sz[i&~1] || sz[i]>sz[0]) return 1;}
-    size_t region=(size_t)3*2*sz[0]+2*sz[6],tiles=region/0x80;
+    const int pairs=argc==4?1:4;   /* (turfmast: one pair of C ROMs) */
+    if (argc!=4 && argc!=10 && argc!=12) {fprintf(stderr,"usage: build_sprites [--tiles N] OUT C1 C2 | C1..C8 [first count]\n");return 2;}
+    size_t sz[8]={0};uint8_t *c[8];
+    for (int i=0;i<2*pairs;i++) {c[i]=load(argv[2+i],&sz[i]);if (sz[i]!=sz[i&~1] || sz[i]>sz[0]) return 1;}
+    size_t region=pairs==1?2*sz[0]:(size_t)3*2*sz[0]+2*sz[6],tiles=region/0x80;
     if (want_tiles) {if (want_tiles<tiles) {fprintf(stderr,"--tiles %zu: the region has %zu\n",want_tiles,tiles);return 1;} tiles=want_tiles;}
     uint8_t *reg=calloc(tiles,0x80);
-    for (int p=0;p<4;p++) for (size_t k=0;k<sz[2*p];k++) {reg[(size_t)p*2*sz[0]+2*k]=c[2*p][k];reg[(size_t)p*2*sz[0]+2*k+1]=c[2*p+1][k];}
+    for (int p=0;p<pairs;p++) for (size_t k=0;k<sz[2*p];k++) {reg[(size_t)p*2*sz[0]+2*k]=c[2*p][k];reg[(size_t)p*2*sz[0]+2*k+1]=c[2*p+1][k];}
     size_t blocks=tiles/KOF_SPR_BLOCK_TILES,first=0,count=blocks;
     if (argc==12) {first=strtoul(argv[10],0,0);count=strtoul(argv[11],0,0);if (first+count>blocks) count=blocks-first;}
     FILE *o=fopen(argv[1],"wb");if (!o) {perror(argv[1]);return 1;}
     static uint8_t blk[KOF_SPR_BLOCK_BYTES],chk[KOF_SPR_BLOCK_BYTES];
-    if (argc==10) {   /* whole pack: header and offsets are written by the part merger otherwise */
+    if (argc!=12) {   /* whole pack: header and offsets are written by the part merger otherwise */
         uint8_t h[16];be32(h,KOF_SPR_MAGIC);be32(h+4,(uint32_t)tiles);be32(h+8,KOF_SPR_BLOCK_TILES);be32(h+12,(uint32_t)blocks);
         fwrite(h,1,16,o);
     }
@@ -62,7 +63,7 @@ int main(int argc,char **argv) {
         else if (!lz4_block_decode(chk,KOF_SPR_BLOCK_BYTES,out,n) || memcmp(chk,blk,KOF_SPR_BLOCK_BYTES)) {fprintf(stderr,"block %zu does not decode\n",b);return 1;}
         fwrite(w,1,n,data);be32(lens+(b-first)*4,(uint32_t)n);total+=n;
     }
-    if (argc==10) {
+    if (argc!=12) {
         uint8_t v[4];uint32_t off=16+4*(uint32_t)(blocks+1);
         for (size_t b=0;b<=blocks;b++) {be32(v,off);fwrite(v,1,4,o);if (b<blocks) off+=(uint32_t)lens[b*4]<<24|(uint32_t)lens[b*4+1]<<16|(uint32_t)lens[b*4+2]<<8|lens[b*4+3];}
     } else fwrite(lens,1,count*4,o);

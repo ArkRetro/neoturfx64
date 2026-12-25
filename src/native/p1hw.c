@@ -390,7 +390,10 @@ void mw16(uint32_t a, uint16_t v) {
     /* the VRAM ports and the palette: nhw.h's writers, as src/native/native_rt.h nat_w16_hot has them in the product */
     uint32_t m = a & 0xfe000eu;
 #if defined GAME_TURFMAST
-    if (irq2_in) nhw_cyc = nhw_h.frame_at - P1_FRAME_CYCLES + (uint64_t)(irq2_t0 + R.ileft);   /* (IRQ2's: each at its line) */
+    if (irq2_in) {   /* (IRQ2's: each at its line; one after the VBlank's start, as after the last line, not into the next frame) */
+        nhw_cyc = nhw_h.frame_at - P1_FRAME_CYCLES + (uint64_t)(irq2_t0 + R.ileft);
+        if (nhw_cyc >= nhw_h.frame_at) nhw_cyc = nhw_h.frame_at - 1;
+    }
 #endif
     if (m == 0x3c0002u) { nhw_vram_data_w(v, nhw_cyc); return; }
     if (m == 0x3c0000u) { nhw_vram_addr_w(v); return; }
