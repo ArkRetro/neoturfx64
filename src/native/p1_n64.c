@@ -326,6 +326,9 @@ void kof98_native_reset(void) {
            (unsigned long)st->bank_base, st->latch);
     free(st);
     if (p1_ovl_init) p1_ovl_init();
+#ifdef GAME_TURFMAST
+    extern uint16_t p1_open_bus(uint32_t a); nhw_unmapped = p1_open_bus;
+#endif
     p1_vblank_hook = on_vblank; p1_port_hook = on_port;
 #ifdef P1_SND
     p3_sound_cmd(0x07); p3_sound_cmd(P1_SND);   /* (07: the driver's effects and music on, as the capture's start left them) */

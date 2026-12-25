@@ -408,6 +408,11 @@ static LSPC_DATA_AT(10) int16_t whead[512];static LSPC_DATA int16_t wtail[512],w
  * at 0x1e00 of the data cache */
 static LSPC_DATA_AT(001) uint8_t zrun[256][2][256] __attribute__((aligned(8192)));
 static LSPC_DATA uint8_t zrun_ready[256];
+/* the tiles a range of zoom lines draws, without going over the lines: 000-lo's tile number (its high nibble) never goes
+ * back along a zoom's 256 lines (checked here for each zoom made), so the lines a..b draw the tiles from a's to b's that
+ * the zoom has at all: zpres, bit t for a tile t of the zoom, bit 31 - t for the same tile of the inverted half (tile ^
+ * 0x1f), whose lines go from 0xff down */
+static LSPC_DATA uint32_t zpres[256];
 
 static void zrun_make(const uint8_t *zoomy,int zoom_y) {
     const uint8_t *t=zoomy+(zoom_y<<8);
@@ -422,6 +427,19 @@ static void zrun_make(const uint8_t *zoomy,int zoom_y) {
         zrun[zoom_y][d][z]=(uint8_t)len;
     }
     zrun_ready[zoom_y]=1;
+    {uint32_t m=0;
+     for (int z=0;z<256;z++) {
+         const int k=t[z]>>4;
+         if (z && k<(t[z-1]>>4)) {   /* (no such table: 000-lo is the board's) */
+#ifdef N64
+             assertf(0,"lspc: 000-lo row %d goes back",zoom_y);
+#else
+             abort();
+#endif
+         }
+         m|=1u<<k|0x80000000u>>k;
+     }
+     zpres[zoom_y]=m;}
     /* full size (0xff, nearly every sprite of the combat): when its row of 000-lo is zoom line = tile << 4 | row, as
      * checked here with its runs, item_lines works it out without reading either table (2: checked) */
     if (zoom_y==0xff) {
@@ -433,6 +451,23 @@ static void zrun_make(const uint8_t *zoomy,int zoom_y) {
 }
 
 const uint8_t *lspc_zrun_row(int zoom_y) {return zrun[zoom_y][0];}
+/* the tiles drawn by len lines of a sprite of at most 0x20 rows from its line sl (0..0x1ff, going round), bit t for tile
+ * t; lim: the lines it has (0x200: all); id: the zoom's row is the identity (zrun_make) */
+static inline __attribute__((always_inline)) uint32_t tiles_of(const uint8_t *zrow,uint32_t pres,bool id,int sl,int len,int lim) {
+    uint32_t m=0;
+    while (len>0) {
+        if (sl>=lim) {len-=0x200-sl;sl=0;continue;}
+        int e=sl<0x100?0x100:0x200;
+        if (e>lim) e=lim;
+        int k=e-sl;
+        if (k>len) k=len;
+        if (id) m|=(2u<<((sl+k-1)>>4))-(1u<<(sl>>4));
+        else if (sl<0x100) m|=((2u<<(zrow[sl+k-1]>>4))-(1u<<(zrow[sl]>>4)))&pres;
+        else m|=((2u<<(31-(zrow[0x200-sl-k]>>4)))-(1u<<(31-(zrow[0x1ff-sl]>>4))))&pres;
+        len-=k;sl=(sl+k)&0x1ff;
+    }
+    return m;
+}
 
 /* Lines s0..s1-1 of an item, the SCB1 words fixed: put() for each line, with the slot's open run held in
  * registers */
@@ -528,28 +563,12 @@ __attribute__((noinline,cold)) static bool item_job_slow(const lspc_state_t *st,
     lspc_run_t v;v.fix=0;v.x=(int16_t)x;v.zx=(uint8_t)zx;
     j->visible=lspc_run_visible(&v);
     if (j->visible) {
-        const bool every=rows==0 || rows>=0x20;
-        const uint8_t *zrow=zoomy+(zoom_y<<8),*zr=zrun[zoom_y][0];
         const uint16_t *scb1=st->vram+(n<<6);
-        uint32_t seen=0;
-        for (int s=s0;s<s1;) {
-            int sl=(s-y)&0x1ff;
-            if (!every && sl>=lim) {s++;continue;}
-            int zl=sl&0xff,inv=sl>>8;
-            if (inv) zl^=0xff;
-            int tile=zrow[zl]>>4;
-            if (inv) tile^=0x1f;
-            if (!(seen>>tile&1)) {
-                seen|=1u<<tile;
-                uint16_t attr=scb1[(tile<<1)+1];
-                uint32_t code=tile_code_aa(st,aad,attr,(((uint32_t)attr<<12)&0xf0000)|scb1[tile<<1],code_mask);
-                j->tile[j->ntiles++]=(lspc_tile_t){(uint32_t)(attr&1)<<31|(uint32_t)(attr&2)<<29|code,(uint8_t)tile,(uint8_t)(attr>>8),(uint8_t)(attr&1),(uint8_t)((attr&2)?0x0f:0)};
-            }
-            int len=zr[inv<<8|zl],left=s1-s;
-            if (len>left) len=left;
-            if (!every && lim-sl<len) len=lim-sl;
-            if ((inv?0x200:0x100)-sl<len) len=(inv?0x200:0x100)-sl;
-            s+=len;
+        uint32_t m=tiles_of(zoomy+(zoom_y<<8),zpres[zoom_y],false,(s0-y)&0x1ff,s1-s0,rows==0 || rows>=0x20?0x200:lim);
+        for (int tile=0;m;tile++,m>>=1) if (m&1) {
+            uint16_t attr=scb1[(tile<<1)+1];
+            uint32_t code=tile_code_aa(st,aad,attr,(((uint32_t)attr<<12)&0xf0000)|scb1[tile<<1],code_mask);
+            j->tile[j->ntiles++]=(lspc_tile_t){(uint32_t)(attr&1)<<31|(uint32_t)(attr&2)<<29|code,(uint8_t)tile,(uint8_t)(attr>>8),(uint8_t)(attr&1),(uint8_t)((attr&2)?0x0f:0)};
         }
     }
     return job_sink(sink_ctx,j);
@@ -564,34 +583,18 @@ static inline __attribute__((always_inline)) bool item_rects(const lspc_state_t 
     rdp_word_t *c=(rdp_word_t*)(rdp_recs+4*rdp_nrec);
     int nt=0;
     if (visible) {
-        const bool every=rows==0 || rows>=0x20;
-        const uint8_t *zrow=zoomy+(zoom_y<<8),*zr=zrun[zoom_y][0];
         const uint16_t *scb1=st->vram+(n<<6);
-        uint32_t seen=0,lb=~0u,la=0;
-        for (int s=s0;s<s1;) {
-            int sl=(s-y)&0x1ff;
-            if (!every && sl>=lim) {s++;continue;}
-            int zl=sl&0xff,inv=sl>>8;
-            if (inv) zl^=0xff;
-            int tile=zrow[zl]>>4;
-            if (inv) tile^=0x1f;
-            if (!(seen>>tile&1)) {
-                seen|=1u<<tile;
-                uint16_t attr=scb1[(tile<<1)+1];
-                uint32_t code=tile_code_aa(st,aad,attr,(((uint32_t)attr<<12)&0xf0000)|scb1[tile<<1],code_mask);
-                uint32_t addr=rdp_tile_addr(code,&lb,&la);
-                if (!addr) return false;
-                int t=nt&3;
-                c[2*t]=0xA0000000u|(uint32_t)tile<<24|addr;
-                c[2*t+1]=((uint32_t)(attr&1)<<31|(uint32_t)(attr&2)<<29|code)|(uint32_t)rdp_rpal(attr>>8)<<20;
-                if (t==3) c+=8;
-                nt++;
-            }
-            int len=zr[inv<<8|zl],left=s1-s;
-            if (len>left) len=left;
-            if (!every && lim-sl<len) len=lim-sl;
-            if ((inv?0x200:0x100)-sl<len) len=(inv?0x200:0x100)-sl;
-            s+=len;
+        uint32_t lb=~0u,la=0,m=tiles_of(zoomy+(zoom_y<<8),zpres[zoom_y],false,(s0-y)&0x1ff,s1-s0,rows==0 || rows>=0x20?0x200:lim);
+        for (int tile=0;m;tile++,m>>=1) if (m&1) {
+            uint16_t attr=scb1[(tile<<1)+1];
+            uint32_t code=tile_code_aa(st,aad,attr,(((uint32_t)attr<<12)&0xf0000)|scb1[tile<<1],code_mask);
+            uint32_t addr=rdp_tile_addr(code,&lb,&la);
+            if (!addr) return false;
+            int t=nt&3;
+            c[2*t]=0xA0000000u|(uint32_t)tile<<24|addr;
+            c[2*t+1]=((uint32_t)(attr&1)<<31|(uint32_t)(attr&2)<<29|code)|(uint32_t)rdp_rpal(attr>>8)<<20;
+            if (t==3) c+=8;
+            nt++;
         }
         if (nt&3) {for (int t=nt&3;t<4;t++) {c[2*t]=0x80000000u;c[2*t+1]=0;}c+=8;}
     }
@@ -1124,12 +1127,195 @@ int lspc_no_direct;   /* (host checks: the general path for the same picture) */
 #endif
 #if defined LSPC_FUSED && defined N64 && !defined LSPC_FUSED_CHECK
 #define DIRECT_RECS 1
-/* the general record writer (item_rects) out of the pass's loop */
-static __attribute__((noinline)) bool item_rects_any(const lspc_state_t *st,const item_t *it,int s0,int s1,const uint8_t *zoomy,uint32_t code_mask) {
-    return item_rects(st,it,s0,s1,zoomy,code_mask,0);
+#endif
+#ifdef DIRECT_RECS
+/* the tiles of m (tiles_of) of sprite n as records (rdp_lspc_job's); the next record's place, NULL: the cache is full */
+static inline __attribute__((always_inline)) uint64_t *rec_tiles(uint64_t *c,const uint16_t *scb1,uint32_t m,bool aa,uint32_t aac,uint32_t code_mask,uint32_t *lb,uint32_t *la) {
+    const uint64_t *const c0=c;
+    uint32_t k=0;
+    if (!(m&0xffffu)) {m>>=16;k=16;}
+    if (!(m&0xffu)) {m>>=8;k+=8;}
+    const uint32_t __attribute__((may_alias)) *q=(const uint32_t __attribute__((may_alias)) *)__builtin_assume_aligned(scb1,4)+k;
+    for (;m;m>>=1,k++,q++) {
+        if (!(m&1)) continue;
+        const uint32_t w=*q,attr=w&0xffffu;
+        uint32_t code=(attr<<12&0xf0000u)|w>>16;
+        if (aa && (attr&0xc)) code=attr&8?(code&~7u)|(aac&7u):(code&~3u)|(aac&3u);
+        code&=code_mask;
+        const uint32_t addr=rdp_tile_addr(code,lb,la);
+        if (!addr) return NULL;
+        *c++=(uint64_t)(0xA0000000u|k<<24|addr)<<32|((attr&1)<<31|(attr&2)<<29|code|(uint32_t)rdp_rpal((int)(attr>>8))<<20);
+    }
+    while ((c-c0)&3) *c++=0x80000000ull<<32;
+    return c;
 }
 #endif
-LSPC_HOT static int direct_sprites(lspc_state_t *st,const uint8_t *zoomy,uint32_t code_mask) {
+/* Rasters (turfmast's IRQ2, docs/TURFMAST_NATIVO.md): a picture whose log only has writes of SCB4 and SCB3 (the
+ * sticky bit left as it was), each moving or cutting a whole chain by its head. The chains written are followed line by
+ * line (rst_scan: MAME parses a line's list at its start and draws it at the next line's, so a line's own writes count
+ * for its drawing and not for its list), equal lines joined into stretches; direct_sprites draws each of their sprites as
+ * its tiles once and one job a stretch (the RSP keeps a sprite's tiles from job to job: rsp_rects.S TTAB,
+ * lspc_jobs_run's table), and every other sprite as in a picture without writes. Only with 96 sprites or fewer on
+ * every line, sprite 0 not written and no more than 0x20 rows: else the general path */
+#define RST_CHAINS 4
+typedef struct {uint8_t s0,s1;int16_t x,y;uint8_t rows;} rst_t;   /* lines s0..s1-1: the head's position and rows */
+static struct {int16_t h,e;uint16_t yc,xc,pyc;int n;rst_t r[END_LINE-LSPC_FIRST_LINE];} rst[RST_CHAINS];
+static int nrst;
+uint32_t lspc_rst_stat[2];   /* pictures with writes taken here; not taken */
+__attribute__((noinline)) static bool rst_scan(const uint16_t *v,const lspc_write_t *w,int nw,int wi) {
+    nrst=0;
+    int i;
+    for (i=wi;i<nw && w[i].line<END_LINE;i++) {   /* the chains written, by their heads */
+        if (w[i].kind!=LSPC_W_VRAM) {if (w[i].kind==LSPC_W_MODE) return false;continue;}
+        const unsigned a=w[i].addr;unsigned n=a&0x1ff;
+        if (a<0x8200 || a>=0x8600 || !n || n>=MAX_SPRITES_PER_SCREEN) return false;
+        if (a<0x8400 && ((w[i].data^w[i].old)&0x40)) return false;
+        int k=0;
+        while (k<nrst && !((int)n>=rst[k].h && (int)n<rst[k].e)) k++;
+        if (k<nrst) continue;
+        if (nrst==RST_CHAINS) return false;
+        while (n && (v[0x8200|n]&0x40)) n--;
+        int e=(int)(a&0x1ff)+1;
+        while (e<MAX_SPRITES_PER_SCREEN && (v[0x8200|e]&0x40)) e++;
+        if (!n) return false;
+        for (k=nrst++;k && rst[k-1].h>(int)n;k--) rst[k]=rst[k-1];   /* (in sprite order) */
+        rst[k].h=(int16_t)n;rst[k].e=(int16_t)e;rst[k].yc=rst[k].pyc=v[0x8200|n];rst[k].xc=v[0x8400|n];rst[k].n=0;
+        if ((rst[k].yc&0x3f)>0x20) return false;
+    }
+    if (!nrst) return false;
+    /* the lists' lengths without those chains (items_pre's counts), then line by line with them */
+    tclear(ondiff,0,sizeof ondiff);
+    int c=0;
+    for (int a=0,k=0;a<nact;a++) {
+        const int n=act_n[a],rows=act_rows[a];
+        while (k<nrst && n>=rst[k].e) k++;
+        if (k<nrst && n>=rst[k].h) continue;
+        if (rows>=0x20) {c++;continue;}
+        int s0=act_y[a]&0x1ff,e=s0+rows*0x10;
+        ondiff[s0]++;
+        if (e<=0x200) ondiff[e]--; else {ondiff[0]++;ondiff[e-0x200]--;}
+    }
+    const bool z_on=nact && act_n[0]==0;
+    const int z_y=z_on?act_y[0]&0x1ff:0,z_len=z_on?act_rows[0]*0x10:0;
+    int nx=0;
+    for (int l=0;l<LSPC_FIRST_LINE;l++) c+=ondiff[l];
+    i=wi;
+    for (int l=LSPC_FIRST_LINE;l<END_LINE;l++) {
+        c+=ondiff[l];
+        for (;i<nw && w[i].line<=l;i++) {
+            if (w[i].kind!=LSPC_W_VRAM) continue;
+            const unsigned a=w[i].addr;
+            for (int k=0;k<nrst;k++) if ((int)(a&0x1ff)==rst[k].h) {
+                if (a>=0x8400) rst[k].xc=w[i].data;
+                else {if ((w[i].data&0x3f)>0x20) return false;rst[k].yc=w[i].data;}
+            }
+        }
+        int cl=c;
+        for (int k=0;k<nrst;k++) {
+            const unsigned pr=rst[k].pyc&0x3f;
+            const bool on=pr && (pr==0x20 || ((l-(0x200-(rst[k].pyc>>7)))&0x1ff)<(int)pr*0x10);
+            rst[k].pyc=rst[k].yc;
+            if (!on) continue;
+            cl+=rst[k].e-rst[k].h;
+            const int x=rst[k].xc>>7,y=0x200-(rst[k].yc>>7),rows=rst[k].yc&0x3f;
+            rst_t *u=&rst[k].r[rst[k].n-1];
+            if (rst[k].n && u->s1==l && u->x==x && u->y==y && u->rows==rows) {u->s1=(uint8_t)(l+1);continue;}
+            u[1]=(rst_t){(uint8_t)l,(uint8_t)(l+1),(int16_t)x,(int16_t)y,(uint8_t)rows};rst[k].n++;
+        }
+        if (cl>=MAX_SPRITES_PER_LINE) {if (cl>MAX_SPRITES_PER_LINE) return false;continue;}
+        const bool z=z_on && (act_rows[0]>=0x20 || ((l-z_y)&0x1ff)<z_len);
+        if (cl==1 && z) continue;
+        if (nx && xr1[nx-1]==l-LSPC_FIRST_LINE) xr1[nx-1]++;
+        else {xr0[nx]=(uint8_t)(l-LSPC_FIRST_LINE);xr1[nx]=(uint8_t)(l-LSPC_FIRST_LINE+1);nx++;}
+    }
+    pre_items&=(uint8_t)~1u;   /* (ondiff and xr0/xr1 are this picture's) */
+    pre_nx=nx;drop0=drop1=0;
+    return true;
+}
+/* the sprites of chain k; false: a sink stopped */
+__attribute__((noinline)) static bool rst_chain(const lspc_state_t *st,int k,const uint8_t *zoomy,uint32_t code_mask) {
+    const uint16_t *v=st->vram;
+    const int h=rst[k].h,e=rst[k].e,nr=rst[k].n;
+    const rst_t *const r=rst[k].r;
+    const int w0=lspc_win[0]>LSPC_FIRST_LINE?lspc_win[0]:LSPC_FIRST_LINE,w1=lspc_win[1]<END_LINE?lspc_win[1]:END_LINE;
+    const int zoom_y=v[0x8000|h]&0xff;
+#ifdef DIRECT_RECS
+    const bool rec=job_sink==rdp_lspc_job && w0==LSPC_FIRST_LINE && w1==END_LINE;
+    uint32_t lb=~0u,la=0;
+    const uint64_t c2=(uint64_t)(rdp_zoomy_addr+((uint32_t)zoom_y<<8))<<32|(rdp_zrun_addr+((uint32_t)zoom_y<<9));
+#endif
+    int dx=0;
+    for (int n=h;n<e;n++) {
+        const int zx=(v[0x8000|n]>>8)&0x0f;
+        const int over=0x200-zx-1;   /* (lspc_run_visible) */
+        const int r0=nruns;
+        for (int g=0,g1;g<nr;g=g1) {   /* stretches with the same y and rows: one set of tiles */
+            const int y=r[g].y,rows=r[g].rows,lim=rows==0 || rows>=0x20?0x200:rows*0x10;
+            uint32_t m=0;int nv=0;
+            for (g1=g;g1<nr && r[g1].y==y && r[g1].rows==rows;g1++) {
+                const int x=(r[g1].x+dx)&0x1ff;
+                if (x>=LSPC_SCREEN_W && x<=over) continue;
+                int a=r[g1].s0,b=r[g1].s1;
+                if (a<w0) a=w0;
+                if (b>w1) b=w1;
+                if (a>=b) continue;
+                nv++;
+                m|=tiles_of(zoomy+(zoom_y<<8),zpres[zoom_y],false,(a-y)&0x1ff,b-a,lim);
+            }
+            if (!nv || !m) continue;
+#ifdef DIRECT_RECS
+            if (rec) {
+                if (rdp_nrec+9+nv>RDP_REC_CAP_JOBS) return false;
+                uint64_t *const c0=rdp_recs+4*rdp_nrec;
+                uint64_t *c=rec_tiles(c0,v+(n<<6),m,!st->aa_disabled,st->aa_counter,code_mask,&lb,&la);
+                if (!c) return false;
+                const uint64_t w0_=(uint64_t)(0xC0010000u|(uint32_t)n)<<32|(uint16_t)y,w1_=(uint32_t)zx<<24|(uint32_t)zoom_y<<16|(uint32_t)lim;
+                for (int i=g;i<g1;i++) {
+                    const uint32_t x=(uint32_t)(r[i].x+dx)&0x1ff;
+                    if (x>=LSPC_SCREEN_W && x<=(uint32_t)over) continue;
+                    c[0]=w0_|x<<16;c[1]=(uint64_t)((uint32_t)r[i].s0<<16|r[i].s1)<<32|w1_;c[2]=c2;
+                    c+=4;
+                }
+                rdp_nrec+=(int)(c-c0)/4;
+                continue;
+            }
+#endif
+            bool first=true;
+            for (int i=g;i<g1;i++) {
+                const int x=(r[i].x+dx)&0x1ff;
+                if (x>=LSPC_SCREEN_W && x<=over) continue;
+                int a=r[i].s0,b=r[i].s1;
+                if (a<w0) a=w0;
+                if (b>w1) b=w1;
+                if (a>=b) continue;
+                item_t it={0,0,(int16_t)x,(int16_t)y,(uint16_t)n,(uint8_t)zx,(uint8_t)zoom_y,(uint8_t)rows,(uint8_t)st->aa_disabled};
+                if (!job_sink) {
+                    if (!item_lines(st,&it,a,b,zoomy,code_mask)) return false;
+                    continue;
+                }
+                /* the tiles with the first job, the others only their lines */
+                job.n=(uint16_t)n;job.x=(int16_t)x;job.y=(int16_t)y;job.s0=(int16_t)a;job.s1=(int16_t)b;
+                job.zx=(uint8_t)zx;job.zoom_y=(uint8_t)zoom_y;job.rows=(uint8_t)rows;job.visible=true;job.ntiles=0;
+                if (first) {
+                    uint32_t mm=m;const uint16_t *scb1=v+(n<<6);
+                    for (int tile=0;mm;tile++,mm>>=1) if (mm&1) {
+                        const uint16_t attr=scb1[(tile<<1)+1];
+                        const uint32_t code=tile_code_aa(st,st->aa_disabled,attr,(((uint32_t)attr<<12)&0xf0000)|scb1[tile<<1],code_mask);
+                        job.tile[job.ntiles++]=(lspc_tile_t){(uint32_t)(attr&1)<<31|(uint32_t)(attr&2)<<29|code,(uint8_t)tile,(uint8_t)(attr>>8),(uint8_t)(attr&1),(uint8_t)((attr&2)?0x0f:0)};
+                    }
+                    first=false;
+                }
+                if (!job_sink(sink_ctx,&job)) return false;
+            }
+        }
+        if (nruns>r0 && !out_runs(&runs[r0],nruns-r0)) return false;
+        nruns=r0;
+        dx+=zx+1;
+    }
+    return true;
+}
+/* rst: the picture's log is rst_scan's */
+LSPC_HOT static int direct_sprites(lspc_state_t *st,const uint8_t *zoomy,uint32_t code_mask,bool raster) {
     const uint16_t *v=st->vram;
     int extra,nx;
     if (v[0x8200]&0x40) return 0;
@@ -1138,12 +1324,14 @@ LSPC_HOT static int direct_sprites(lspc_state_t *st,const uint8_t *zoomy,uint32_
 #elif defined KOF_NO_DIRECT
     return 0;
 #endif
-    if (pre_ok && (pre_items&1)) {extra=pre_extra;nx=pre_nx;}
+    if (raster) {extra=0;nx=pre_nx;}
+    else if (pre_ok && (pre_items&1)) {extra=pre_extra;nx=pre_nx;}
     else {
         extra=items_pre(&nx);
         if (pre_ok) {pre_items|=1;pre_extra=extra;pre_nx=nx;}
     }
     (void)extra;
+    int rk=0;const int rn=raster?nrst:0;int rh=rn?rst[0].h:0x7fff;
     const int w0=lspc_win[0]>LSPC_FIRST_LINE?lspc_win[0]:LSPC_FIRST_LINE,w1=lspc_win[1]<END_LINE?lspc_win[1]:END_LINE;
     const bool full=w0==LSPC_FIRST_LINE && w1==END_LINE;
     fix_snapped=true;
@@ -1178,6 +1366,13 @@ LSPC_HOT static int direct_sprites(lspc_state_t *st,const uint8_t *zoomy,uint32_
     it.aad=cur_aad;
     for (;a<nact;a++) {
         const unsigned n=act_n[a];
+        if ((int)n>=rh) {   /* a chain the log moves, in its place (its head may have no rows at the picture's start) */
+            const int e=rst[rk].e;
+            if (!rst_chain(st,rk,zoomy,code_mask)) return -1;
+            rh=++rk<rn?rst[rk].h:0x7fff;
+            while (a<nact && act_n[a]<e) a++;
+            a--;continue;
+        }
         const uint16_t yc=v[0x8200|n],zc=v[0x8000|n];
         if (yc&0x40) {x=(x+zoom_x+1)&0x1ff;zoom_x=(zc>>8)&0x0f;}
         else {y=0x200-(yc>>7);x=v[0x8400|n]>>7;zoom_y=zc&0xff;zoom_x=(zc>>8)&0x0f;rows=yc&0x3f;}
@@ -1208,30 +1403,14 @@ LSPC_HOT static int direct_sprites(lspc_state_t *st,const uint8_t *zoomy,uint32_
                 }
 #ifdef DIRECT_RECS
                 if (asjob && rec && rdp_nrec<=RDP_REC_CAP_JOBS-9) {
-                    const int sl0=(s-y)&0x1ff,sl1=sl0+(t-1-s);
-                    if (id && zoom_y==0xff && rows && sl1<0x100 && (rows>=0x20 || sl1<rows*0x10)
-                        && (x<LSPC_SCREEN_W || x+zoom_x+1>0x200)) {
-                        /* full size, not past its line 0xff: 000-lo's row is the identity, a tile each 16 lines from the
-                         * first one's on */
-                        uint64_t *const c0=rdp_recs+4*rdp_nrec;uint64_t *c=c0;
-                        const uint32_t *q=(const uint32_t *)__builtin_assume_aligned(v+(n<<6),4);
-                        for (int k=sl0>>4;k<=sl1>>4;k++) {
-                            const uint32_t w=((const uint32_t __attribute__((may_alias)) *)q)[k],attr=w&0xffffu;
-                            uint32_t code=(attr<<12&0xf0000u)|w>>16;
-                            if (aa && (attr&0xc)) code=attr&8?(code&~7u)|(aac&7u):(code&~3u)|(aac&3u);
-                            code&=code_mask;
-                            const uint32_t addr=rdp_tile_addr(code,&lb,&la);
-                            if (!addr) return -1;
-                            *c++=(uint64_t)(0xA0000000u|(uint32_t)k<<24|addr)<<32
-                                |((attr&1)<<31|(attr&2)<<29|code|(uint32_t)rdp_rpal((int)(attr>>8))<<20);
-                        }
-                        while ((c-c0)&3) *c++=0x80000000ull<<32;
-                        rdp_job_header((rdp_word_t *)c,true,n,x,y,s,t,zoom_x,zoom_y,rows);
-                        rdp_nrec+=(int)(c-c0)/4+1;
-                        s=t;continue;
-                    }
-                    it.x=(int16_t)x;it.y=(int16_t)y;it.n=(uint16_t)n;it.zx=(uint8_t)zoom_x;it.zoom_y=(uint8_t)zoom_y;it.rows=(uint8_t)rows;
-                    if (!item_rects_any(st,&it,s,t,zoomy,code_mask)) return -1;
+                    if (x>=LSPC_SCREEN_W && x+zoom_x+1<=0x200) {s=t;continue;}   /* (off the screen: no record) */
+                    uint64_t *const c0=rdp_recs+4*rdp_nrec;
+                    uint64_t *c=rec_tiles(c0,v+(n<<6),tiles_of(zoomy+(zoom_y<<8),zpres[zoom_y],id && zoom_y==0xff,(s-y)&0x1ff,t-s,rows>=0x20?0x200:rows*0x10),aa,aac,code_mask,&lb,&la);
+                    if (!c) return -1;
+                    c[0]=(uint64_t)(0xC0010000u|n)<<32|((uint32_t)x<<16|(uint16_t)y);
+                    c[1]=(uint64_t)((uint32_t)s<<16|(uint32_t)t)<<32|((uint32_t)zoom_x<<24|(uint32_t)zoom_y<<16|(uint32_t)(rows>=0x20?0x200:rows*0x10));
+                    c[2]=(uint64_t)(rdp_zoomy_addr+((uint32_t)zoom_y<<8))<<32|(rdp_zrun_addr+((uint32_t)zoom_y<<9));
+                    rdp_nrec+=(int)(c-c0)/4+1;
                     s=t;continue;
                 }
 #endif
@@ -1243,6 +1422,7 @@ LSPC_HOT static int direct_sprites(lspc_state_t *st,const uint8_t *zoomy,uint32_
         }
         if (made) {if (nruns>r0 && !out_runs(&runs[r0],nruns-r0)) return -1;nruns=r0;}
     }
+    for (;rk<rn;rk++) if (!rst_chain(st,rk,zoomy,code_mask)) return -1;
     if (job_sink && !job_sink(sink_ctx,NULL)) return -1;
     for (int r=0;r<extra1;r++) if (runs[r].slot==EXTRA_SLOT && !out_runs(&runs[r],1)) return -1;
     return 1;
@@ -1286,8 +1466,23 @@ LSPC_HOT static int build_sprites(lspc_state_t *st,const lspc_write_t *w,int nw,
     }
     if (!stop && !(npw|nfw|nsw|now_)) {
         PT(2);
-        int r=direct_sprites(st,zoomy,code_mask);
+        int r=direct_sprites(st,zoomy,code_mask,false);
         if (r) {PT(5);return r;}
+    }
+    else if (check && !nsw && !nfw && !now_ && lspc_win[0]<=LSPC_FIRST_LINE && lspc_win[1]>=END_LINE
+#ifndef N64
+             && !lspc_no_direct
+#endif
+             && !(v[0x8200]&0x40)) {
+        const bool ok=rst_scan(v,w,nw,wi);
+        lspc_rst_stat[!ok]++;
+        PT(2);
+        if (ok) {
+            int r=direct_sprites(st,zoomy,code_mask,true);
+            for (int i=wi;i<nw && w[i].line<END_LINE;i++) if (w[i].kind==LSPC_W_VRAM) v[w[i].addr]=w[i].data;
+            PT(5);
+            return r;
+        }
     }
     if (st->wcount_ok && st->wsplit && !stop) {   /* sorted out on nhw's pass (lspc.h) */
         pw=vw_pool;fw=vw_pool+LSPC_WPOOL/2-nfw;ow=vw_pool+LSPC_WPOOL/2;sw=vw_pool+LSPC_WPOOL-nsw;
