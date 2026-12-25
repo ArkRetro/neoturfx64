@@ -215,13 +215,13 @@ log:;
 }
 /* P1_REPLY=FILE (tools/turf_cmp.py --replies: "VBlank reply count" lines, decimal and hex): what counts time and not steps, as
  * the capture had it at that step: the reply the game reads (0x80412) and its count of VBlanks 0x102E55, before the IRQ1
- * handler's own +1. The checks only */
+ * handler's own +1 (100 or more: left as the code counts it, tools/turf_vb.py). The checks only */
 static FILE *repf; static long rep_at = -1; static unsigned rep_v, rep_c;
 static void reply_rec(uint32_t j) {
     static int once; if (!once++ && getenv("P1_REPLY")) { repf = fopen(getenv("P1_REPLY"), "r"); if (!repf) { perror("P1_REPLY"); exit(2); } }
     if (!repf) return;
     for (;;) {
-        if (rep_at >= 0 && rep_at <= (long)j) { p1_reply_rec = (int)rep_v; NEO.ram[0x2e55] = (uint8_t)rep_c; rep_at = -1; }
+        if (rep_at >= 0 && rep_at <= (long)j) { p1_reply_rec = (int)rep_v; if (rep_c < 256) NEO.ram[0x2e55] = (uint8_t)rep_c; rep_at = -1; }
         if (rep_at >= 0 || fscanf(repf, "%ld %x %x", &rep_at, &rep_v, &rep_c) != 3) return;
     }
 }
@@ -266,6 +266,9 @@ static void on_vblank(uint32_t j) {
     const uint8_t *m = NEO.ram + (R.a[7] & 0xffff);
     if (trace) fprintf(stderr, "VB %u pc %06x step %u\n", j, (unsigned)(m[2] << 24 | m[3] << 16 | m[4] << 8 | m[5]) & 0xffffff, P1_GSTEP());
     if (out) { uint32_t h[4] = {0x52315031u, j, 0xffffffffu, R.a[7]}; fwrite(h, 4, 4, out); fwrite(NEO.ram, 1, 0x10000, out); }
+    /* P1_OUTV=FILE: the VRAM and the palette bank shown at each VBlank from P1_OUTVFROM on (tools/turf_vb.py) */
+    static FILE *ov; static uint32_t ovf; static int ovo; if (!ovo++ && getenv("P1_OUTV")) { ov = fopen(getenv("P1_OUTV"), "wb"); ovf = getenv("P1_OUTVFROM") ? (uint32_t)atoi(getenv("P1_OUTVFROM")) : 0; if (!ov) { perror("P1_OUTV"); exit(2); } }
+    if (ov && j >= ovf) { fwrite(&j, 4, 1, ov); fwrite(NEO.vram, 2, 0x8800, ov); fwrite(NEO.pal + ((NEO.latch & 0x80) ? 0x1000 : 0), 2, 0x1000, ov); }
     if (j > nsteps) { fprintf(stderr, "p1boot: %u VBlanks, step %u, %u sound commands\n", j - 1, P1_GSTEP(), p1_nsnd); exit(0); }
 }
 int main(int argc, char **argv) {

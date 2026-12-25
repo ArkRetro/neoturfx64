@@ -143,7 +143,9 @@ static int64_t irq2_at = IRQ2_OFF, irq2_t0; static int irq2_in;
 extern uint32_t nat_acc;
 static uint32_t irq2_acc; static int irq2_k = -1; static int64_t irq2_ret;   /* the wait's next instruction, and when */
 static void irq2_access(void) { irq2_acc = (nat_acc & 0xff) ? (nat_acc & 0xff) - 1 : 0; nat_acc >>= 16; }
-static int64_t irq2_now(void) { return irq2_in ? irq2_t0 + R.ileft + irq2_acc : 90; }
+/* (inside a step of more than one VBlank, after its first: the step's own count, p1_long_left; else the step's one time) */
+int32_t p1_left; int p1_rearm; static int long_step; static int32_t long_gap, late_cyc; static int64_t late_b;
+static int64_t irq2_now(void) { return irq2_in ? irq2_t0 + R.ileft + irq2_acc : long_step ? (int64_t)P1_FRAME_CYCLES - p1_left - long_gap : 90; }
 static int64_t irq2_end(uint32_t pc, int64_t t) {   /* the end of the instruction that takes the firing at t */
     static const uint8_t len[3] = {20, 16, 10};
     if (pc != 0xd5a2) return t + 4;
@@ -159,19 +161,19 @@ static void counter_w(uint32_t a, uint16_t d) {
     if (((a >> 1) & 7) == 4) d_counter = (d_counter & 0xffff) | (uint32_t)d << 16;
     else if (((a >> 1) & 7) == 5) {
         d_counter = (d_counter & 0xffff0000u) | d;
-        if ((NEO.irq2ctrl & 0x20) && d_counter != 0xffffffffu) irq2_at = irq2_now() + irq2_period();
+        if ((NEO.irq2ctrl & 0x20) && d_counter != 0xffffffffu) { irq2_at = irq2_now() + irq2_period(); if (long_step && !irq2_in) p1_rearm = 1; }
     }
 }
 static uint32_t frame(uint32_t pc, int lvl);
 uint32_t p1_irq2_late(uint32_t pc) {   /* the next firing before the next DPV, its handler (0: none left) */
-    if (irq2_in) irq2_ret = irq2_t0 + p1_hcyc;
+    if (irq2_in) { irq2_ret = irq2_t0 + p1_hcyc; late_cyc += (int32_t)(irq2_ret - late_b); }
     irq2_in = 0;
     while (irq2_at < P1_FRAME_CYCLES + 572) {
         int64_t t = irq2_at;
         irq2_at = (NEO.irq2ctrl & 0x80) && d_counter != 0xffffffffu ? t + irq2_period() : IRQ2_OFF;
         if (!(NEO.irq2ctrl & 0x10)) continue;
         const int64_t b = irq2_end(pc, t); const uint64_t c = p1_vb_next - P1_FRAME_CYCLES + (uint64_t)b;
-        irq2_in = 1; irq2_t0 = b + 50 + (int64_t)((15 - c % 10) % 10); p1_hcyc = 0; R.ileft = 0; p1_irq2_n++;
+        late_b = b; irq2_in = 1; irq2_t0 = b + 50 + (int64_t)((15 - c % 10) % 10); p1_hcyc = 0; R.ileft = 0; p1_irq2_n++;
         return frame(pc, 2);
     }
     return 0;
@@ -590,6 +592,17 @@ static uint32_t frame(uint32_t pc, int lvl) {
     return mr32((24u + (uint32_t)lvl) * 4) & 0xffffff;
 }
 uint32_t p1_repeat, p1_in_irq; static int again;
+#ifdef P1_CYCPROF
+/* the host's count of every step (tools/turf_long.sh): P1_CYCOUT=FILE, "VBlank cycles pc" and, from P1_CYCMIN cycles on,
+ * " entry:cycles" of its functions */
+uint32_t p1_cyc, p1_fcyc[1 << 20];
+void p1_cyc_step(uint32_t pc) {
+    static FILE *f; static uint32_t lim; if (!f) { f = fopen(getenv("P1_CYCOUT"), "w"); lim = (uint32_t)atoi(getenv("P1_CYCMIN")); }
+    fprintf(f, "%u %u %x", p1_steps, p1_cyc, (unsigned)pc);
+    if (p1_cyc >= lim) for (uint32_t i = 0; i < 1u << 20; i++) if (p1_fcyc[i]) fprintf(f, " %x:%u", (i & 0x7ffff) << 1 | (i >> 19) * 0xc00000, p1_fcyc[i]);
+    fputc('\n', f); memset(p1_fcyc, 0, sizeof p1_fcyc); p1_cyc = 0;
+}
+#endif
 void p1_irq_end(void) { p1_in_irq = 0; }
 int p1_again(void) { if (!p1_repeat) return 0; p1_repeat--; again = 1; return 1; }
 uint32_t p1_vblank(uint32_t pc) {
@@ -613,6 +626,43 @@ uint32_t p1_vblank(uint32_t pc) {
     again = 0;
     return v;
 }
+#ifdef GAME_TURFMAST
+/* A step that takes more than one VBlank (docs/TURFMAST_NATIVO.md, "Los pasos largos"): the cycles left to the next one
+ * when IRQ1's handler starts, at the game's wait 0xD59C (a step starts) or inside a step (native_rt.h nat_p1_long; left <=
+ * 0: the cycles past the VBlank at which the instruction ended). The exception: 44 cycles, 6 and the wait for the E
+ * clock, as p1_irq2_late's. The BIOS's wait 0xC18714 (its SYSTEM_RETURN, at a coin or a game's end) starts a step too, once
+ * the game has come to its own; any other wait: no count */
+int p1_inlong; uint32_t p1_nlong;
+/* IRQ2 inside such a step (a course's load ends with the timer armed): its firings come before the VBlank in the count,
+ * each handler's cycles off it; long_gap: from the next of them to the VBlank. Those of the step's first frame, taken
+ * at its end (p1_irq2_late), only their cycles */
+static int32_t long_next(int32_t left) {
+    long_gap = long_step && irq2_at < P1_FRAME_CYCLES ? (int32_t)(P1_FRAME_CYCLES - irq2_at) : 0;
+    if (long_gap > left && left > 0) long_gap = left;
+    return left - long_gap;
+}
+int32_t p1_long_rearm(int32_t left) { p1_rearm = 0; return long_next(left + long_gap); }
+uint32_t p1_long_irq2(int32_t *left, uint32_t pc) {   /* the firing due, its handler; 0: none (*left: the count, <= 0 the VBlank) */
+    while (*left <= 0 && long_gap > 0) {
+        const int64_t t = irq2_at, b = (int64_t)P1_FRAME_CYCLES - (*left + long_gap); const uint64_t c = p1_vb_next - P1_FRAME_CYCLES + (uint64_t)b;
+        irq2_at = (NEO.irq2ctrl & 0x80) && d_counter != 0xffffffffu ? t + irq2_period() : IRQ2_OFF;
+        if (!(NEO.irq2ctrl & 0x10)) { *left = long_next(*left + long_gap); continue; }
+        irq2_in = 1; irq2_t0 = b + 50 + (int64_t)((15 - c % 10) % 10); p1_hcyc = 0; R.ileft = 0; p1_irq2_n++;
+        return frame(pc, 2);
+    }
+    return 0;
+}
+int32_t p1_long_irq2_end(void) { irq2_in = 0; return long_next((int32_t)(P1_FRAME_CYCLES - (irq2_t0 + p1_hcyc))); }
+int32_t p1_long_left(int32_t left, uint32_t pc) {
+    const int in = p1_inlong; p1_inlong = 0; if (in) left -= late_cyc;
+    late_cyc = 0; long_step = in; long_gap = 0;
+    static int game; game |= pc == 0xd5a2;
+    if (!in && !(game && (pc == 0xd5a2 || pc == 0xc18714))) return 0x3fffffff;
+    const int32_t b = in ? -left : 4;
+    p1_nlong += (uint32_t)in;
+    return long_next((int32_t)P1_FRAME_CYCLES - b - 50 - (int32_t)((15 - (p1_vb_next - P1_FRAME_CYCLES + (uint64_t)b) % 10) % 10));
+}
+#endif
 uint32_t p1_irq2(uint32_t pc) {
     if (p1_clock || p1_timer || !(NEO.irq2ctrl & 0x10)) return 0;   /* (P2: p1_irq2_late) */
     return frame(pc, 2);
