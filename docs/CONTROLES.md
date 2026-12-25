@@ -73,7 +73,41 @@ cuadro; evaluación fuera de línea de la condición):
 
 Selecciones, título del campo, FINAL DAY START, mapa del hoyo y atracción: falsa (`hoyo` apagado o sin apuntado).
 El START de P2 para unirse (`match_join`, 3416) llega a la BIOS: P2 tiene estado 0, así que no se intercepta aunque
-P1 esté en pleno hoyo. Falta: probarlo cuando el cartucho del carril A corra.
+P1 esté en pleno hoyo.
+
+En el cartucho (`src/native/p1hw.c`, rama `GAME_TURFMAST`; la congelación es la de Pulstar: `p1_n64.c` play_vblank y
+`kof_main.c` kof_p1_pause) la condición se evalúa en cada VBlank de paso, antes del manejador de la BIOS. Las dos
+pulsaciones de START no llegan a la BIOS hasta soltarlas. El texto es el de la pausa propia del juego (0xD8EA, la de
+SELECT en modo doméstico):
+- dice «PAUSE»: los bytes de 0xD9F4, E9 DA EE EC DE, con 0xB500;
+- usa los tiles 0x5xx con la paleta 11;
+- va en la fila de fix 5, columnas 18-22 (0x7245);
+- parpadea como el contador 0x102EA5: visible 24 cuadros de cada 32.
+
+Se dibuja sobre la imagen mostrada, sin escribir en la VRAM ni en la RAM del juego. La pausa del juego manda además el
+sonido 0x102E al entrar y al salir; la del port no lo manda todavía, porque el cartucho no tiene sonido.
+
+**Probado en ares** con teclas reales (xdotool, mando 1):
+
+| Tecla N64 | Llegó al Neo Geo |
+|---|---|
+| A | A (p1 = 10) |
+| B | B (20) |
+| C izquierdo | C (40) |
+| C abajo | D (80) |
+| C derecho | moneda |
+| START | START |
+| cruceta izquierda / arriba | 04 / 01 |
+
+La pausa:
+- **Al apuntar:** pausa en el VBlank 2398 con «PAUSE» en pantalla; A pulsado durante la pausa no hace nada; un
+  segundo START reanuda.
+- **Durante el swing:** pausa y reanudación en el VBlank 2540.
+
+En la captura del swing, las letras salen oscuras: es la paleta 11 que el juego tiene en ese momento, congelada como
+todo lo demás. No hay referencia del juego en ese punto, porque su pausa solo existe en modo doméstico.
+
+El START de P2 para unirse no se ha probado aún en ares; la condición lo deja pasar porque P2 tiene estado 0.
 
 ### Backup RAM de este juego
 
