@@ -68,6 +68,13 @@ static const uint32_t sm1_nmi_enable = 49255;               /* 0133 out ($08) af
  * 0BD3, 0BDA 00 and 0C5A 01, the same code and cycles as sm1's slot switch */
 static const uint32_t p_echo = 251, p_reset[2] = {118, 213}, p_slot[4] = {101, 176, 817, 9938};
 #endif
+#if defined GAME_TURFMAST
+/* 200-m1 (Neo Turf Masters): the replies its songs give, from the ROM by tools/turf_replies.py (docs/TURFMAST_NATIVO.md).
+ * 0066 -> 1ED6: 01 -> slot switch, 1 (1F47); 03 -> the driver's start, 0 (1E01); any other byte is queued, no answer:
+ * the main loop (207B) keeps a byte below 0x20 but 0x0F as the mode, and 0x20 up is that mode's: with 0, a song */
+#include "p1/turf_replies.h"
+static uint8_t tm_mode;
+#endif
 static uint8_t p_fe99_unknown;   /* Pulstar: an 15 reached the driver, FE99 holds R (not modelled) */
 /* latch write -> NMI taken, 68000 cycles, for the BIOS's slot switch after
  * power-on and after the watchdog reset (chain_* captures: the same in all) */
@@ -84,7 +91,7 @@ static int nparams(uint8_t b)
 }
 
 #define NQ 16
-static struct { uint64_t at; uint8_t v; } q[NQ];
+static struct { uint64_t at; uint8_t v, mark; } q[NQ];   /* mark: a song's (turfmast), no answer to wait for */
 static int nq;
 static uint8_t reply, latch, written, nmi_en, cart, params_left, boot_n;
 static uint64_t nmi_en_at;   /* the BIOS driver's NMI enable after power-on / reset */
@@ -97,7 +104,7 @@ static void push(uint64_t at, uint8_t v)
     if (nq == NQ) { unmodelled++; return; }
     int i = nq++;
     while (i && q[i - 1].at > at) { q[i] = q[i - 1]; i--; }
-    q[i].at = at; q[i].v = v;
+    q[i].at = at; q[i].v = v; q[i].mark = 0;
 }
 static void nmi(uint64_t t)
 {
@@ -122,6 +129,24 @@ static void nmi(uint64_t t)
     push(t + Z(p_echo), 0x80);           /* 0094: (FE99) | 80, FE99 = 0 (cleared at 0000, written only at 0173) */
     return;
 #endif
+#if defined GAME_TURFMAST
+    if (b == 0x01) { nq = 0; push(t + TM_SLOT, 1); ram_loop = 1; return; }
+    if (b == 0x03) { nq = 0; push(t + TM_RESET, 0); tm_mode = 0; return; }
+    if (b < 0x20) {
+        if (b != 0x0f) tm_mode = b;
+        if (b == 0x02) { nq = 0; push(t + TM_STOP, 0); }   /* 2101: the empty song */
+        if (b == 0x04 || b == 0x05) nq = 0;   /* the song goes no further */
+        return;
+    }
+    if (tm_mode == 0x08 && nq) unmodelled++;   /* a tempo: the marks' times change (no song with marks gets one) */
+    if (tm_mode || tm_first[b - 0x20] == tm_first[b - 0x1f]) return;
+    nq = 0;
+    for (int i = tm_first[b - 0x20]; i < tm_first[b - 0x1f]; i++) {
+        push(t + tm_ev[i].at, tm_ev[i].v);
+        for (int k = 0; k < nq; k++) q[k].mark = 1;
+    }
+    return;
+#endif
     if (b == 0x03) { push(t + Z(m1_reset), 0); params_left = 0; return; }
     int param = params_left != 0;
     if (b == 0x01 && !param) { push(t + Z(m1_slot[0]), 0); push(t + Z(m1_slot[1]), 1); ram_loop = 1; return; }
@@ -143,6 +168,9 @@ void sndp_init(void)
     nq = 0; reply = latch = written = cart = params_left = boot_n = 0;
     nmi_en = 0; nmi_en_at = Z(sm1_nmi_enable); ram_loop = 0;
     unmodelled = undetermined = nmis = 0; p_fe99_unknown = 0;
+#if defined GAME_TURFMAST
+    tm_mode = 0;
+#endif
 }
 void sndp_reset(uint64_t now)
 {
@@ -161,6 +189,13 @@ void sndp_latch(uint64_t now, uint8_t b)
     int edge = !written && nmi_en;
     written = 1;
     if (edge) take(now);
+}
+uint64_t sndp_wait(void)
+{
+    uint64_t t = SNDP_NEVER;
+    for (int i = 0; i < nq && t == SNDP_NEVER; i++) if (!q[i].mark) t = q[i].at;
+    if (!nmi_en && nmi_en_at < t) t = nmi_en_at;
+    return t;
 }
 uint64_t sndp_next(void)
 {

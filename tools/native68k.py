@@ -279,6 +279,15 @@ class NGen(Gen):
         so nothing changes them); whole passes come off the count while every instruction start still sees a
         positive one, so the poll happens at the same instruction and count as when every pass runs."""
         p = self.insns.get(t)
+        if NOTIME and p is not None and t in chunk:
+            # turfmast's two waits, without time. 0xD59C addq.w #1,($102e5a) / tst.b ($102e54) / beq (the step's start:
+            # until IRQ1 has done its work): the ADDQ counts passes, a time (only 0xD5E0 touches it, a CLR); here one a
+            # VBlank. 0xD672 cmp.w ($102e5c),d0 / bhi (at least 0x102CD6 VBlanks a step): only IRQ1 changes the word
+            if p.op == 'addq' and p.ops[1][0] == 'absl' and (p.ops[1][1] >> 16) == 0x10 and p.addr + p.length in chunk:
+                q = self.insns.get(p.addr + p.length)
+                if q is not None and q.op == 'tst' and q.addr + q.length == i.addr and q.ops[0] != p.ops[1]: p = q
+            elif (p.op == 'cmp' and p.ops[0][0] == 'absl' and (p.ops[0][1] >> 16) == 0x10 and p.ops[1][0] == 'd'
+                    and p.addr + p.length == i.addr): return f'nat_p1_wait(0x{p.addr:x}u); '
         if t not in chunk or p is None or p.addr + p.length != i.addr: return ''
         if (p.op == 'subq' and p.size == 'l' and p.ops[0][0] == 'imm' and p.ops[0][1] == 1 and p.ops[1][0] == 'd' and i.cc == 4
                 and t == p.addr):
@@ -746,7 +755,7 @@ def localize(out, e, succ, body):
     # the cycle count is g_left (GREGS); SR through nat_set_sr_g, which hands A7 to set_sr and back (a change of S
     # swaps the stacks)
     res[head:] = [re.sub(r'\bset_sr\(', 'nat_set_sr_g(', re.sub(r'\bleft_\b', 'g_left', ln)) for ln in res[head:]]
-    if NOTIME: res = notime(res)
+    if NOTIME: res = notime(res, any(lo <= e < hi for lo, hi in TIMED.get(GAME, ())))
     if NOTIME and GAME in PORT_HOOKS: res = port_hooks(res, PORT_HOOKS[GAME])
     return res
 
@@ -777,12 +786,20 @@ def port_hooks(res, hooks):
 
 
 NT_DROP = re.compile(r'\s*(if \(__builtin_expect\(g_left <= |if \(0\) \{ X_|static const (uint32_t cps_|uint16_t spans_|void \*const labs_)\[)')
-def notime(res):
+# Functions of IRQ2's handler that keep the time since its first instruction, also without time elsewhere (NATIVE_NOTIME):
+# p1_hcyc, and in il_ (R.ileft, at each bus access) the start of the instruction, for the VRAM writes' lines and the
+# timer's next count (src/native/p1hw.c, turfmast). turfmast: 0xE41C and the routines it has in 0x102EA8 (0x63778,
+# 0x6E504 on)
+TIMED = {'turfmast': ((0xe41c, 0xe440), (0x63b5e, 0x63f2c), (0x6e81a, 0x6e900))}
+def notime(res, timed=False):
     """NATIVE_NOTIME: a function's lines without the cycle count, the check points and their exact runs"""
     out = []
     for ln in res:
         if NT_DROP.match(ln): continue
         if '\nCPX_:' in ln: out.append('  SPILL_ALL return;\nCPX_: (void)k_; SPILL_ALL return;'); continue
+        if timed:
+            ln = re.sub(r'const int32_t il_ = g_left \+ (-?\d+);', r'const int32_t il_ = p1_hcyc - (\1);', ln)
+            ln = re.sub(r'\bg_left -= ', 'p1_hcyc += ', ln)
         ln = re.sub(r'const int32_t il_ = g_left \+ -?\d+;', 'const int32_t il_ = 0;', ln)
         ln = re.sub(r'\bg_left -= [^;]*;', ';', ln)
         if 'g_left' in ln: raise SystemExit(f'NATIVE_NOTIME: a use of g_left left: {ln.strip()[:160]}')
@@ -923,7 +940,8 @@ def main_file(a, head, es, text, groups):
     out = list(head)
     if groups:
         out += [f'#define NAT_OVL_GROUPS {len(groups)}', f'#define NAT_OVL_NWIN {a.ovl_windows}']
-    out += ['#include "m68k_interp.h"', '#include "native_rt.h"']
+    # NAT_NOINTERP (turfmast's cartridge): no 68000 interpreter in the program; code that is not translated stops (native_rt.h)
+    out += ['#ifndef NAT_NOINTERP', '#include "m68k_interp.h"', '#endif', '#include "native_rt.h"']
     sc = lambda e: '' if e in export else 'static '
     out += [f'{sc(e)}void nf_{e:06X}(void);' for e in es]
     # the hand-written functions (tools/recomp/nat_hand.h NAT_HAND_FN, docs/CPU.md 10 "A mano"): the resident ones

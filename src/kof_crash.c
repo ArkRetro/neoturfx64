@@ -10,6 +10,9 @@
 #include <string.h>
 #include "kof_crash.h"
 #include "m68k_rt.h"
+#ifndef KOF_CRASH_NAME
+#define KOF_CRASH_NAME "PULSTAR X64"
+#endif
 #define REG(a) (*(volatile uint32_t *)(a))
 
 static char what[24], why[200]; static uint32_t c_pc, c_ra, c_sp, c_badv, c_cause; static bool c_regs;
@@ -30,7 +33,7 @@ static void draw(void) {
     graphics_set_color(graphics_make_color(255, 255, 255, 255), graphics_make_color(0, 0, 96, 255));
     char t[40]; int y = 24;
 #define LINE(...) do { snprintf(t, sizeof t, __VA_ARGS__); t[35] = 0; graphics_draw_text(&s, 20, y, t); y += 11; } while (0)
-    LINE("PULSTAR X64 STOPPED - %s", KOF_GIT);
+    LINE(KOF_CRASH_NAME " STOPPED - %s", KOF_GIT);
     y += 4; LINE("%s", what);
     for (size_t i = 0, n = strlen(why); i < n && i < 35 * 5; i += 35) LINE("%.35s", why + i);
     y += 4;

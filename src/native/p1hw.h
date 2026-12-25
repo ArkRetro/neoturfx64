@@ -14,6 +14,13 @@ typedef struct {
     uint8_t aa_speed, aa_disabled, aa_counter, aa_frame, latch, irq2ctrl, reply, pad;
     uint32_t bank_base;
 } p1_state_t;
+/* the game's count of logic steps, for the logs and the comparisons: pulstar's 0x101008 (a word); turfmast's 0x107002
+ * (a byte, 0xD5EC: the step's start) */
+#if defined GAME_TURFMAST
+#define P1_GSTEP() ((unsigned)NEO.ram[0x7002])
+#else
+#define P1_GSTEP() ((unsigned)(NEO.ram[0x1008] << 8 | NEO.ram[0x1009]))
+#endif
 void p1_state_save(const char *path, uint64_t cyc);
 /* p1hw.c */
 int p1_state_load(const char *path, p1_state_t *st);   /* NEO and R from it; 0: not read */
@@ -27,6 +34,7 @@ void p1_energy_step(void);   /* at each step's VBlank: the log's end of an invul
 int p1_pause_begin(uint8_t start);
 int p1_pause_end(uint8_t start);
 extern uint8_t p1_pause_mask;
+extern int p1_reply_rec;   /* the host's checks: a capture's reply at the game's own read (p1hw.c) */
 extern p1_inputs_t p1_in;
 extern uint32_t p1_steps;               /* VBlanks so far */
 extern void (*p1_vblank_hook)(uint32_t n);

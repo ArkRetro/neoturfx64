@@ -6,7 +6,7 @@ GAME ?= turfmast
 # Pulstar's product mode by default: live VRAM (KOF_LIVE, NHW_LIVE) and the scheduler without slices (KOF_NSCHED,
 # src/neo/nsched.c), the mode every ROM and measure is made in (docs/FLUJO.md). The old mode only when asked for:
 # make KOF_LIVE= KOF_NSCHED= (empty: neo_sched.c and the VRAM write log)
-ifeq ($(GAME),pulstar)
+ifneq ($(filter pulstar turfmast,$(GAME)),)
 KOF_LIVE ?= 1
 KOF_NSCHED ?= 1
 # the sprites' lines into runs on the RSP (src/rdp_lspc.c KOF_RECTS_JOBS, two record buffers;
@@ -52,6 +52,12 @@ $(BUILD_DIR)/src/%.o: CFLAGS = $(N64_CFLAGS) -MMD
 # the reply model's driver is the game's (GAME_PULSTAR: 089-m1, tools/pulstar_proto_cycles.py)
 $(BUILD_DIR)/src/audio/snd_proto.o: CFLAGS += $(GAME_DEFS)
 $(BUILD_DIR)/src/audio/snd_proto.o: $(KOF_FLAGS_STAMP)
+ifeq ($(GAME),turfmast)   # (200-m1's times: run on the host's Z80, about two minutes)
+$(BUILD_DIR)/src/audio/snd_proto.o: CFLAGS += -I$(BUILD_DIR)
+$(BUILD_DIR)/src/audio/snd_proto.o: $(BUILD_DIR)/p1/turf_replies.h
+$(BUILD_DIR)/p1/turf_replies.h: tools/turf_replies.py tools/recomp/z80replay.c
+	python3 tools/turf_replies.py $@
+endif
 # lane C's audio-only PC sampler (src/audio/kof_audio.c): make KOF_AUDIO_PROF=from,to (calls of kof_audio_frame)
 $(BUILD_DIR)/src/audio/kof_audio.o: CFLAGS += $(if $(KOF_AUDIO_PROF),-DKOF_AUDIO_PROF=$(KOF_AUDIO_PROF)) $(if $(KOF_AUDIO_TRACE),-DKOF_AUDIO_TRACE)
 
@@ -263,7 +269,9 @@ KOF_FM_RSP ?= 1
 # of build/kof98/kof_main.o.
 # For any other game (Pulstar: docs/AUDIO.md P4) the default is the exact side: its music is ADPCM-B from the V-ROM,
 # nothing to render, and the replies need the driver's own timing.
-KOF_SOUND_EXACT ?= $(if $(filter kof98,$(GAME)),,1)
+# turfmast (docs/TURFMAST_NATIVO.md): neither, KOF_NO_SOUND: no Z80 program, no YM2610 and no sound yet (src/audio/snd_none.c).
+KOF_NO_SOUND := $(if $(filter turfmast,$(GAME)),1)
+KOF_SOUND_EXACT ?= $(if $(filter kof98,$(GAME))$(KOF_NO_SOUND),,1)
 # kof_audio.o's Opus music: libdragon's Opus RSP glue with an FFT plan for any CELT mode and the de-emphasis below
 # 40 kHz (tools/patch_opus_rsp.py, docs/AUDIO.md 9.5), linked before libdragon.a in place of its libopus_rsp.o
 LIBDRAGON_SRC ?= /workspace/toolchains/libdragon
@@ -361,7 +369,7 @@ endif
 # Pulstar: the replay's power-on date in the romfs (calendar.bin), the capture's (KOF_EPOCH of its run.sh, as MAME and
 # the host checks have it): without it the BIOS reads another date at boot and the 68000's cycles drift
 # (tools/replay_calendar.py; kof98's romfs has its own, tools/build_kof98_romfs.py --calendar)
-ifeq ($(GAME),pulstar)
+ifneq ($(filter pulstar turfmast,$(GAME)),)
 KOF_REPLAY_CAL := $(shell mkdir -p $(BUILD_DIR)/$(GAME)/romfs; python3 tools/replay_calendar.py $(KOF_REPLAY) $(BUILD_DIR)/$(GAME)/romfs/calendar.bin >&2 || echo failed)
 ifneq ($(KOF_REPLAY_CAL),)
 $(error tools/replay_calendar.py $(KOF_REPLAY) failed)
@@ -375,7 +383,7 @@ endif
 # Pulstar: replay.bin (KOF_REPLAY_ROM's table of inputs, 246 KB) only in a replay build that asks for it; any other
 # (the release) drops a replay build's, as calendar.bin above: without KOF_REPLAY nothing reads it, but it went into
 # the cartridge's filesystem (tools/pul_release.sh checks that filesystem's list of files)
-ifeq ($(GAME),pulstar)
+ifneq ($(filter pulstar turfmast,$(GAME)),)
 ifeq ($(and $(KOF_REPLAY),$(KOF_REPLAY_ROM)),)
 $(shell [ -f $(BUILD_DIR)/$(GAME)/romfs/replay.bin ] && rm -f $(BUILD_DIR)/$(GAME)/romfs/replay.bin && { $(GAME_ROMFS_RETOUCH); })
 endif
@@ -383,7 +391,7 @@ endif
 # Pulstar: sram0.bin, the backup RAM MAME 0.264 is left with by a boot of this ROM with no nvram (chain_boot; the
 # init_sram.bin chain_warm starts from): what the soft DIP screen's changes go on when the FlashRAM holds none
 # (src/kof_options.c)
-ifeq ($(GAME),pulstar)
+ifneq ($(filter pulstar turfmast,$(GAME)),)
 $(shell s=$(BUILD_DIR)/cap/chain_warm/init_sram.bin; d=$(BUILD_DIR)/$(GAME)/romfs/sram0.bin; [ -f $$s ] && [ -d $(BUILD_DIR)/$(GAME)/romfs ] && ! cmp -s $$s $$d && rm -f $$d && cp $$s $$d && chmod 644 $$d && { $(GAME_ROMFS_RETOUCH); })
 endif
 $(BUILD_DIR)/src/colour.o: CFLAGS = $(N64_CFLAGS) -MMD $(if $(KOF_COLOUR_STAT),-DKOF_COLOUR_STAT) $(if $(KOF_COLOUR_ID_BASE),-DKOF_COLOUR_ID_BASE=$(KOF_COLOUR_ID_BASE))
@@ -753,7 +761,10 @@ $(BUILD_DIR)/$(GAME)/kof_main_ncheck.o: src/kof_main.c src/neo/neo_hw.h src/nati
 # ROM-derived, never in git) and the BIOS's sm1 through MAME's interpreter (it runs only until the driver takes
 # over), the YM2610 model, tools/recomp/hwsnd.c in the scheduler; nhw.c still links snd_proto.c (its fallback).
 # Without it, kof98's production side (no sound for another game).
-ifneq ($(KOF_SOUND_EXACT),)
+ifneq ($(KOF_NO_SOUND),)
+GAME_SND_OBJS := $(BUILD_DIR)/src/audio/snd_proto.o $(BUILD_DIR)/kof98/hwproto.o $(BUILD_DIR)/src/audio/snd_none.o
+GAME_SND_LDFLAGS :=
+else ifneq ($(KOF_SOUND_EXACT),)
 GAME_SND_OBJS := $(BUILD_DIR)/$(GAME)/snd_cpu.o $(BUILD_DIR)/kof98/ym2610.o $(BUILD_DIR)/kof98/hwsnd.o $(BUILD_DIR)/src/audio/snd_proto.o \
                  $(if $(KOF_FM_RSP),$(BUILD_DIR)/src/audio/rsp/rsp_fmv.o $(BUILD_DIR)/src/audio/rsp/rsp_fmeng.o $(BUILD_DIR)/src/audio/rsp/rsp_mix.o)
 GAME_SND_LDFLAGS := --wrap=ym2610_generate $(if $(KOF_FM_RSP),--wrap=ym2610_reset) $(if $(KOF_FM_RSP),--wrap=ym2610_write) $(if $(KOF_FM_CHECK),--wrap=ym2610_read --wrap=ym2610_timer_expired)
@@ -851,10 +862,18 @@ $(GAME).z64 $(GAME)-native.z64: %.z64: $(BUILD_DIR)/%.elf $(BUILD_DIR)/%.dfs
 # P1_INTERP=1: the cold functions by the interpreter (NAT_OVL_INTERP), no overlays; else build/p1/ovl's groups as the
 # product's overlays (novl.bin in the romfs, src/native/p1_ovl.c their loads), their code as the product's but without
 # time
-P1_NATIVE_C := $(BUILD_DIR)/p1/ovl/main.c
+# turfmast (P1_ALL): every function resident and native, no overlays and no interpreter (NAT_NOINTERP: a PC without code
+# stops on the error screen); build/p1/turfmast_native.c from tools/gen_turf.sh; no layout of .text yet
+P1_ALL := $(if $(filter turfmast,$(GAME)),1)
+P1_NATIVE_C := $(if $(P1_ALL),$(BUILD_DIR)/p1/$(GAME)_native.c,$(BUILD_DIR)/p1/ovl/main.c)
+ifneq ($(P1_ALL),)
+P1_NOLAY := 1
+$(P1_NATIVE_C): tools/native68k.py tools/code_pointers.py tools/gen_turf.sh $(BUILD_DIR)/prog/p68k.bin
+	sh tools/gen_turf.sh
+endif
 P1_ROMFS := $(BUILD_DIR)/$(GAME)/romfs-p1
 P1_OVL_DIR := $(BUILD_DIR)/p1/ovl
-P1_OVL_SRCS := $(if $(P1_INTERP),,$(sort $(wildcard $(P1_OVL_DIR)/ovl_*.c)))
+P1_OVL_SRCS := $(if $(P1_INTERP)$(P1_ALL),,$(sort $(wildcard $(P1_OVL_DIR)/ovl_*.c)))
 P1_OVL_OBJS := $(patsubst $(P1_OVL_DIR)/%.c,$(P1_OVL_DIR)/obj/%.o,$(P1_OVL_SRCS))
 P1_OVL_CC = $(N64_CC) $(N64_CFLAGS) $(NAT_GREG_CFLAGS) -w -DNATIVE -DNAT_NOTIME -DP1_NHW -Itools/recomp -Isrc
 P1_OVL_LINK = python3 tools/link_cpu_overlays.py --prefix NAT_OVL --sym nat_ovl_windows --cfg $(P1_OVL_DIR)/nat_ovl_cfg.h \
@@ -869,12 +888,12 @@ $(P1_OVL_DIR)/ovl.externs: $(P1_OVL_DIR)/nat_ovl_cfg.h
 $(BUILD_DIR)/p1/p1_ovl.o: src/native/p1_ovl.c $(P1_OVL_DIR)/nat_ovl_cfg.h
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) -I$(P1_OVL_DIR) -Isrc -c -o $@ $<
-$(BUILD_DIR)/p1/native_n64.o: $(P1_NATIVE_C) tools/recomp/m68k_rt.h tools/recomp/native_rt.h tools/recomp/nat_hand.h $(wildcard tools/recomp/nat_hand_$(GAME).h) src/native/nhw.h src/neo/neo_hw.h
+$(BUILD_DIR)/p1/native_n64.o: $(P1_NATIVE_C) $(NAT_FLAGS_STAMP) tools/recomp/m68k_rt.h tools/recomp/native_rt.h tools/recomp/nat_hand.h $(wildcard tools/recomp/nat_hand_$(GAME).h) src/native/nhw.h src/neo/neo_hw.h
 	@mkdir -p $(dir $@)
-	$(N64_CC) $(N64_CFLAGS) $(NAT_OPT) $(NAT_GREG_CFLAGS) -w -DNATIVE -DNAT_NOTIME $(if $(P1_INTERP),-DNAT_OVL_INTERP) -DP1_NHW -Itools/recomp -Isrc -c -o $@ $<
+	$(N64_CC) $(N64_CFLAGS) $(NAT_OPT) $(NAT_GREG_CFLAGS) -w -DNATIVE -DNAT_NOTIME $(if $(P1_INTERP),-DNAT_OVL_INTERP) $(if $(P1_ALL),-DNAT_NOINTERP) -DP1_NHW -Itools/recomp -Isrc -c -o $@ $<
 $(BUILD_DIR)/p1/p1hw_n64.o: src/native/p1hw.c src/native/p1hw.h src/native/nhw.h src/neo/neo_hw.h
 	@mkdir -p $(dir $@)
-	$(N64_CC) $(N64_CFLAGS) -DP1_NHW -Isrc -Itools/recomp -c -o $@ $<
+	$(N64_CC) $(N64_CFLAGS) $(if $(P1_ALL),$(NAT_LIVE)) -DP1_NHW -DGAME_$(GAME_UC) -Isrc -Itools/recomp -c -o $@ $<   # (NAT_LIVE: the video writes as nhw.c's; pulstar's measured cartridges were built without it here)
 $(BUILD_DIR)/src/rsp_rects.o: RSPASFLAGS += $(if $(filter 2,$(KOF_HWSTRESS)),-DRECTS_STRESS)   # (by hand: rm that .o when it changes)
 # every stop of the P1 cartridge shows its text on the screen (src/kof_crash.c): libdragon's ends come there too
 P1_CRASH_WRAP := --wrap=debug_assert_func_f --wrap=abort --wrap=__rsp_crash
@@ -889,10 +908,10 @@ $(BUILD_DIR)/p1/commit: FORCE_COMMIT   # (the commit's name on that screen: a ne
 .PHONY: FORCE_COMMIT
 $(BUILD_DIR)/p1/kof_crash.o: src/kof_crash.c src/kof_crash.h $(BUILD_DIR)/p1/commit
 	@mkdir -p $(dir $@)
-	$(N64_CC) $(N64_CFLAGS) '-DKOF_GIT="$(KOF_GIT)"' -Isrc -Itools/recomp -c -o $@ $<
+	$(N64_CC) $(N64_CFLAGS) '-DKOF_GIT="$(KOF_GIT)"' $(if $(filter turfmast,$(GAME)),'-DKOF_CRASH_NAME="TURF X64"') -Isrc -Itools/recomp -c -o $@ $<
 $(BUILD_DIR)/p1/p1_n64.o: src/native/p1_n64.c src/native/p1hw.h src/native/nhw.h src/neo/neo_hw.h $(KOF_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	$(N64_CC) $(N64_CFLAGS) -DP1_NHW $(if $(P1_PLAY),-DP1_PLAY) $(if $(P1_SND),-DP1_SND=0x$(P1_SND)) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(P1_ZPROF),-DP1_ZPROF=$(P1_ZPROF)) $(if $(P1_ZPROF_MIN),-DP1_ZPROF_MIN=$(P1_ZPROF_MIN)) $(if $(P1_ZPROF_CB),-DP1_ZPROF_CB=1) $(if $(P1_ZPROF_SH),-DP1_ZPROF_SH=$(P1_ZPROF_SH)) $(if $(P1_HASH),-DP1_HASH) $(if $(P1_DELAY),-DP1_DELAY_US=$(word 1,$(P1_DELAY)) -DP1_DELAY_FROM=$(word 2,$(P1_DELAY)) -DP1_DELAY_TO=$(word 3,$(P1_DELAY))) -Isrc -Itools/recomp -c -o $@ $<
+	$(N64_CC) $(N64_CFLAGS) -DP1_NHW -DGAME_$(GAME_UC) $(if $(P1_PLAY),-DP1_PLAY) $(if $(P1_SND),-DP1_SND=0x$(P1_SND)) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(P1_ZPROF),-DP1_ZPROF=$(P1_ZPROF)) $(if $(P1_ZPROF_MIN),-DP1_ZPROF_MIN=$(P1_ZPROF_MIN)) $(if $(P1_ZPROF_CB),-DP1_ZPROF_CB=1) $(if $(P1_ZPROF_SH),-DP1_ZPROF_SH=$(P1_ZPROF_SH)) $(if $(P1_HASH),-DP1_HASH) $(if $(P1_DELAY),-DP1_DELAY_US=$(word 1,$(P1_DELAY)) -DP1_DELAY_FROM=$(word 2,$(P1_DELAY)) -DP1_DELAY_TO=$(word 3,$(P1_DELAY))) -Isrc -Itools/recomp -c -o $@ $<
 $(BUILD_DIR)/$(GAME)/kof_main_p1.o: src/kof_main.c src/neo/neo_hw.h src/native/nhw.h tools/recomp/m68k_rt.h $(KOF_FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) $(KOF_MAIN_FLAGS) -DKOF_NATIVE -DKOF_P1 $(if $(P1_PLAY),-DKOF_P1_PLAY) $(if $(P1_SND),-DKOF_P1_SND) $(if $(KOF_STACKTEST),-DKOF_STACKTEST) $(if $(KOF_CRASH_TEST),-DKOF_CRASH_TEST=$(KOF_CRASH_TEST)) $(if $(KOF_HWSTRESS),-DKOF_HWSTRESS=$(KOF_HWSTRESS)) -c -o $@ $<
@@ -904,7 +923,8 @@ $(BUILD_DIR)/$(GAME)/kof_main_p1.o: src/kof_main.c src/neo/neo_hw.h src/native/n
 P1_LAY_IN ?= $(BUILD_DIR)/native/$(GAME)_p1_layout.ld
 P1_LAY_MD5 ?= 6236496cdc54c239aa819bffced12643
 P1_LAYOUT_LD := $(BUILD_DIR)/p1/p1_layout.ld
-P1_LINK_OBJS = $(filter-out $(BUILD_DIR)/cpu/nsched.o,$(GAME_COMMON)) $(BUILD_DIR)/p1/nsched.o $(if $(P1_PLAY)$(P1_SND),$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o) $(BUILD_DIR)/$(GAME)/kof_main_p1.o $(BUILD_DIR)/p1/native_n64.o $(BUILD_DIR)/p1/p1hw_n64.o $(BUILD_DIR)/p1/p1_n64.o $(BUILD_DIR)/p1/kof_crash.o $(if $(P1_OVL_SRCS),$(BUILD_DIR)/p1/p1_ovl.o)
+P1_SND_OBJS := $(if $(P1_PLAY)$(P1_SND),$(if $(KOF_NO_SOUND),,$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o))
+P1_LINK_OBJS = $(filter-out $(BUILD_DIR)/cpu/nsched.o $(BUILD_DIR)/cpu/neo_sched.o,$(GAME_COMMON)) $(BUILD_DIR)/p1/nsched.o $(P1_SND_OBJS) $(BUILD_DIR)/$(GAME)/kof_main_p1.o $(BUILD_DIR)/p1/native_n64.o $(BUILD_DIR)/p1/p1hw_n64.o $(BUILD_DIR)/p1/p1_n64.o $(BUILD_DIR)/p1/kof_crash.o $(if $(P1_OVL_SRCS),$(BUILD_DIR)/p1/p1_ovl.o)
 ifeq ($(P1_NOLAY),)
 $(BUILD_DIR)/$(GAME)-p1.elf: LDFLAGS += $(GAME_SND_LDFLAGS) $(P1_CRASH_WRAP) --section-ordering-file=$(P1_LAYOUT_LD) $(if $(KOF_SLOW_US),--wrap=nat_ovl_fetch)
 $(BUILD_DIR)/$(GAME)-p1.elf: $(P1_LAYOUT_LD)
@@ -926,15 +946,17 @@ endif
 $(BUILD_DIR)/p1/nsched.o: src/neo/nsched.c src/neo/neo_sched.c src/neo/neo_hw.h
 	@mkdir -p $(dir $@)
 	$(N64_CC) $(N64_CFLAGS) -DNNE=64 -Isrc/neo -c -o $@ $<
-$(BUILD_DIR)/$(GAME)-p1.elf: $(filter-out $(BUILD_DIR)/cpu/nsched.o,$(GAME_COMMON)) $(BUILD_DIR)/p1/nsched.o $(if $(P1_PLAY)$(P1_SND),$(BUILD_DIR)/src/audio/p3_sound.o $(BUILD_DIR)/p1/mixer_split.o) $(BUILD_DIR)/$(GAME)/kof_main_p1.o $(BUILD_DIR)/p1/native_n64.o $(BUILD_DIR)/p1/p1hw_n64.o $(BUILD_DIR)/p1/p1_n64.o $(BUILD_DIR)/p1/kof_crash.o $(if $(P1_OVL_SRCS),$(BUILD_DIR)/p1/p1_ovl.o $(P1_OVL_DIR)/ovl.externs)
+$(BUILD_DIR)/$(GAME)-p1.elf: $(filter-out $(BUILD_DIR)/cpu/nsched.o $(BUILD_DIR)/cpu/neo_sched.o,$(GAME_COMMON)) $(BUILD_DIR)/p1/nsched.o $(P1_SND_OBJS) $(BUILD_DIR)/$(GAME)/kof_main_p1.o $(BUILD_DIR)/p1/native_n64.o $(BUILD_DIR)/p1/p1hw_n64.o $(BUILD_DIR)/p1/p1_n64.o $(BUILD_DIR)/p1/kof_crash.o $(if $(P1_OVL_SRCS),$(BUILD_DIR)/p1/p1_ovl.o $(P1_OVL_DIR)/ovl.externs)
 # P1_SND=cmd (hex): the measurement cartridge with that player too, cmd the music on at the state
 # P2's playable cartridge (P1_PLAY): the sound by commands (src/audio/p3_sound.c, docs/P3_SONIDO.md), tools/p3_pack.py's
 # pack (or tools/p3_rate.py's) in rom:/p3/; no Z80 and no YM2610, so no rom:/vrom.bin
 P3_PACK ?= build/audio/p3/pack
-$(P1_ROMFS)/p1in.bin: $(GAME_ROMFS)/romfs.md5 $(P1_STATE) $(P1_IN) $(if $(P1_PLAY)$(P1_SND),$(P3_PACK)/wav64/index.bin)
+P1_PACK := $(if $(KOF_NO_SOUND),,$(if $(P1_PLAY)$(P1_SND),1))
+$(P1_ROMFS)/p1in.bin: $(GAME_ROMFS)/romfs.md5 $(P1_STATE) $(P1_IN) $(if $(P1_PACK),$(P3_PACK)/wav64/index.bin)
 	@mkdir -p $(P1_ROMFS)
 	cp -lf $$(ls -d $(GAME_ROMFS)/* | grep -v /romfs.md5$$ $(if $(P1_PLAY)$(P1_SND),| grep -v /vrom.bin$$)) $(P1_ROMFS)/
-	$(if $(P1_PLAY)$(P1_SND),rm -f $(P1_ROMFS)/vrom.bin; rm -rf $(P1_ROMFS)/p3; mkdir -p $(P1_ROMFS)/p3; cp -f $(P3_PACK)/wav64/*.wav64 $(P3_PACK)/wav64/index.bin $(P1_ROMFS)/p3/)
+	$(if $(KOF_NO_SOUND),rm -f $(addprefix $(P1_ROMFS)/,vrom.bin m1.bin m1far.bin sm1.bin))
+	$(if $(P1_PACK),rm -f $(P1_ROMFS)/vrom.bin; rm -rf $(P1_ROMFS)/p3; mkdir -p $(P1_ROMFS)/p3; cp -f $(P3_PACK)/wav64/*.wav64 $(P3_PACK)/wav64/index.bin $(P1_ROMFS)/p3/)
 	$(if $(P1_PLAY),touch $(P1_ROMFS)/p1in.bin,cp -f $(P1_STATE) $(P1_ROMFS)/p1state.bin; cp -f $(P1_IN) $(P1_ROMFS)/p1in.bin)
 $(P1_ROMFS)/novl.bin: $(BUILD_DIR)/$(GAME)-p1.elf $(P1_OVL_OBJS) $(P1_OVL_DIR)/groups.txt tools/link_cpu_overlays.py $(P1_ROMFS)/p1in.bin $(BUILD_DIR)/host/asset_blocks
 	$(P1_OVL_LINK) link $< $(P1_OVL_DIR)/groups.txt $@ $(P1_OVL_OBJS)
@@ -944,7 +966,7 @@ $(BUILD_DIR)/$(GAME)-p1.dfs: N64_MKDFS_ROOT := $(P1_ROMFS)
 $(P1_ROMFS)/p1pre.bin: $(BUILD_DIR)/p1/pre.txt $(P1_OVL_DIR)/groups.txt tools/p1_preload.py $(P1_ROMFS)/p1in.bin
 	python3 tools/p1_preload.py bin $(P1_OVL_DIR)/groups.txt $< $@
 $(BUILD_DIR)/$(GAME)-p1.dfs: $(P1_ROMFS)/p1in.bin $(if $(P1_OVL_SRCS),$(P1_ROMFS)/novl.bin $(P1_ROMFS)/p1pre.bin)
-$(GAME)-p1.z64: N64_ROM_TITLE = $(if $(P1_PLAY),"PULSTAR P2","P1 BENCH")
+$(GAME)-p1.z64: N64_ROM_TITLE = $(if $(P1_PLAY),$(if $(filter pulstar,$(GAME)),"PULSTAR P2","$(GAME_TITLE)"),"P1 BENCH")
 $(GAME)-p1.z64: $(BUILD_DIR)/$(GAME)-p1.elf $(BUILD_DIR)/$(GAME)-p1.dfs
 	cp $< $<.stripped
 	$(N64_STRIP) -s $<.stripped

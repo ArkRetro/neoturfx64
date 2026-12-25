@@ -8,6 +8,7 @@ void sndp_init(void);                        /* power-on */
 void sndp_reset(uint64_t now);               /* the watchdog's machine reset */
 void sndp_audio_rom(uint64_t now, int cart); /* the system latch's audio ROM bit */
 void sndp_latch(uint64_t now, uint8_t b);    /* the 68000's sound command, when its synchronize fires */
+uint64_t sndp_wait(void);                    /* sndp_next without a song's marks (turfmast): the next answer */
 uint64_t sndp_next(void);                    /* the next change of the model, or SNDP_NEVER */
 void sndp_advance(uint64_t now);             /* apply the changes up to now */
 uint8_t sndp_reply(void);                    /* the reply latch */

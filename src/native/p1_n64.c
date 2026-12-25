@@ -183,7 +183,10 @@ static void play_port(uint32_t pc) {
     (void)pc;
     const nhw_inputs_t *in = nhw_inputs();
     p1_in.joy[0] = in->joy[0]; p1_in.joy[1] = in->joy[1]; p1_in.start = in->start; p1_in.coin = in->coin;
-    p1_in.service = in->service; p1_in.test = in->test; p1_in.dsw = in->dsw; p1_in.autoz = kof_pad_autoz;
+    p1_in.service = in->service; p1_in.test = in->test; p1_in.dsw = in->dsw;
+#ifdef GAME_PULSTAR
+    p1_in.autoz = kof_pad_autoz;
+#endif
 }
 extern uint32_t p1_irq2_n;
 uint32_t p1_play_snd, p1_play_wait;   /* (ticks, since power-on: the sound's update and the wait for the VI, kof_main.c frame_cb) */
@@ -192,13 +195,19 @@ static uint32_t vi_end, step_t0, p2_snd_ticks, p2_snd_max, p2_snd_wait, p2_step_
 /* make pulstar-p1.z64 P1_PLAY=1 KOF_CRASH_TEST=n: the stop n at step 400 (src/kof_crash.c's check) */
 static __attribute__((noinline)) uint32_t crash_deep(uint32_t n) { volatile uint32_t b[64]; b[n & 63] = n; if (n == 0x7fffffff) return 0; return crash_deep(n + 1) + b[n & 63]; }
 static __attribute__((noinline)) void crash_test(void) {
+#ifndef GAME_TURFMAST
     extern void nat_fatal(const char *, uint32_t);
+#endif
     switch (KOF_CRASH_TEST) {
     case 1: assertf(0, "test of an assertion %d", 1); break;
     case 2: { volatile uint32_t a = 0x11; *(volatile uint32_t *)a = 1; break; }
     case 3: for (;;) __asm__ volatile(""); break;
     case 4: kof_crashf("P1: test of an error"); break;
+#ifdef GAME_TURFMAST
+    case 5: nat_run(0x8656); break;   /* (a table: no function there, as an unknown target of a JMP (An)) */
+#else
     case 5: nat_fatal("test of the native code", 0x1234); break;
+#endif
     case 6: abort(); break;
     case 7: rsp_crashf("test of the RSP"); break;
     case 8: { volatile uint32_t a = 0; ((void (*)(void))a)(); break; }
@@ -208,7 +217,7 @@ static __attribute__((noinline)) void crash_test(void) {
 }
 #endif
 void kof_p1_pause(uint32_t step);   /* (src/kof_main.c: the port's pause) */
-extern uint32_t p1_ovl_n, kof_rsp_kicks;
+extern uint32_t p1_ovl_n __attribute__((weak)), kof_rsp_kicks;   /* (p1_ovl_n: the overlay build) */
 static int heap_used(void) { heap_stats_t h; sys_get_heap_stats(&h); return h.used; }
 #ifdef P1_DELAY_US
 #define DELAY_AT(j) ((j) >= P1_DELAY_FROM && (j) < P1_DELAY_TO)
@@ -218,11 +227,16 @@ static void play_vblank(uint32_t j) {
     if (DELAY_AT(j)) { uint32_t d0 = TICKS_READ(); while (TICKS_READ() - d0 < TICKS_FROM_US(P1_DELAY_US)) {} }
 #endif
     kof_crash_alive(j);
+#ifdef GAME_PULSTAR
     if (p1_pause_begin(nhw_inputs()->start)) {   /* the port's pause (src/native/p1hw.c), before the step's BIOS handler */
         uint32_t tp = TICKS_READ(); kof_p1_pause(j);
         step_t0 += TICKS_READ() - tp; vi_end = neo_vi_count();   /* (not the step's time; the next step from the next VI) */
     }
     if (p1_energy_on) p1_energy_step();   /* (the energy bar's log, src/native/p1hw.c) */
+#endif
+#ifdef P1_HASH
+    if (!(j % 50)) hash_line(j);   /* (tools/turf_ph.py) */
+#endif
 #ifdef KOF_CRASH_TEST
     if (j == 400) crash_test();
 #endif
@@ -257,7 +271,7 @@ static void play_vblank(uint32_t j) {
                    (unsigned long)p2_late, (unsigned long)TICKS_TO_US(p2_snd_ticks / p2_nsteps), (unsigned long)TICKS_TO_US(p2_snd_max),
                    (unsigned long)TICKS_TO_US(p2_snd_wait / p2_nsteps), (unsigned long)p3_sound_stats.played,
                    (unsigned long)p3_sound_stats.dropped, (unsigned long)p3_sound_stats.ignored, (unsigned long)p3_sound_stats.ai_dry,
-                   (unsigned long)TICKS_TO_MS(p3_sound_stats.dry_ticks), (unsigned long)TICKS_TO_US(p3_sound_stats.depth_min), (unsigned long)p3_sound_stats.resync, (unsigned long)kof_mixer_badpos, (unsigned long)p1_irq2_n, heap_used(), (unsigned long)p1_ovl_n, (unsigned long)kof_rsp_kicks);
+                   (unsigned long)TICKS_TO_MS(p3_sound_stats.dry_ticks), (unsigned long)TICKS_TO_US(p3_sound_stats.depth_min), (unsigned long)p3_sound_stats.resync, (unsigned long)kof_mixer_badpos, (unsigned long)p1_irq2_n, heap_used(), (unsigned long)(&p1_ovl_n ? p1_ovl_n : 0), (unsigned long)kof_rsp_kicks);
         p3_sound_stats.depth_min = ~0u;
         p1_irq2_n = 0;
         p2_nsteps = p2_late = 0; p2_step_ticks = p2_step_max = p2_snd_ticks = p2_snd_max = p2_snd_wait = 0;
@@ -273,6 +287,9 @@ void kof98_native_reset(void) {
     uint32_t pc = mr32(4) & 0xffffff;
     p1_clock = 1;
     if (p1_ovl_init) p1_ovl_init();
+#ifdef GAME_TURFMAST
+    extern uint16_t p1_open_bus(uint32_t a); nhw_unmapped = p1_open_bus;
+#endif
     p1_vblank_hook = play_vblank; p1_port_hook = play_port;
     vi_end = neo_vi_count(); step_t0 = TICKS_READ();
     debugf("KOF P2 power-on pc=%06lx sp=%08lx\n", (unsigned long)pc, (unsigned long)R.a[7]);
