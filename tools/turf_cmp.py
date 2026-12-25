@@ -23,11 +23,6 @@ def main():
     prs = open(sys.argv[sys.argv.index('--pairs') + 1], 'w') if '--pairs' in sys.argv else None
     big = []; last = pj = None; rep = open(sys.argv[sys.argv.index('--replies') + 1], 'w') if '--replies' in sys.argv else None
     def pc_of(m, sp): return struct.unpack('>I', m[sp + 2:sp + 6])[0] & 0xffffff
-    # the capture's A7 at the handler's entry: its exception frame, found as the game's stack top with a wait's PC
-    def frame(m):
-        for sp in range(0xf300 - 6, 0xf000, -2):
-            sr = m[sp] << 8 | m[sp + 1]
-            if sr & 0xf7e0 == 0x2000 and pc_of(m, sp) in WAIT: return sp
     it = iter(lambda: f.read(16), b''); first = {}
     for h in it:
         mg, j, _, a7 = struct.unpack('<IIII', h); mine = f.read(0x10000)
@@ -41,8 +36,7 @@ def main():
             ref = ram.get(n)
             if ref is None: break
             if n < 100: continue
-            q = frame(ref) if ref[sp:sp + 2] is not None else None
-            at = pc_of(ref, sp) in WAIT
+            at = pc_of(ref, sp) in WAIT and ref[0x2e54] <= mine[0x2e54]   # (1 there alone: a nested interrupt over the wait's)
             if at: break
             if steps: late += 1; lates.append(n)
         if ref is None: break
