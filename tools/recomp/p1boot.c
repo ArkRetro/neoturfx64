@@ -204,6 +204,9 @@ static void on_vblank(uint32_t j) {
     if (usef) use_step();
 #endif
     video(j); irq2_log(j);
+    /* P1_SNDLOG=FILE: "VBlank command" (hexadecimal) of each sound command, as the cartridge's "KOF SNDCMD" */
+    static FILE *sl; static uint32_t sn; if (!sl && getenv("P1_SNDLOG")) { sl = fopen(getenv("P1_SNDLOG"), "w"); if (!sl) { perror("P1_SNDLOG"); exit(2); } }
+    if (sl) for (; sn < p1_nsnd && sn < P1_SND_MAX; sn++) fprintf(sl, "%u %02x\n", j, p1_snd[sn].cmd);
     if (zoomy) lspc_steps(j);
     if (p1_unmapped) { fprintf(stderr, "p1boot: access not modelled %07X at VBlank %u\n", p1_unmapped, j); exit(1); }
     /* P1_PAUSE=1: the port's pause (p1hw.c p1_pause_begin, as p1_n64.c play_vblank): the inputs' VBlanks are the
