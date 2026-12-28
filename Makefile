@@ -392,6 +392,7 @@ endif
 # init_sram.bin chain_warm starts from): what the soft DIP screen's changes go on when the FlashRAM holds none
 # (src/kof_options.c)
 ifneq ($(filter pulstar turfmast,$(GAME)),)
+$(if $(wildcard $(BUILD_DIR)/cap/chain_warm/init_sram.bin),,$(if $(P1_PLAY),$(warning no build/cap/chain_warm/init_sram.bin: the options screen could not change a value (tools/turf_sram.py))))
 $(shell s=$(BUILD_DIR)/cap/chain_warm/init_sram.bin; d=$(BUILD_DIR)/$(GAME)/romfs/sram0.bin; [ -f $$s ] && [ -d $(BUILD_DIR)/$(GAME)/romfs ] && ! cmp -s $$s $$d && rm -f $$d && cp $$s $$d && chmod 644 $$d && { $(GAME_ROMFS_RETOUCH); })
 endif
 $(BUILD_DIR)/src/colour.o: CFLAGS = $(N64_CFLAGS) -MMD $(if $(KOF_COLOUR_STAT),-DKOF_COLOUR_STAT) $(if $(KOF_COLOUR_ID_BASE),-DKOF_COLOUR_ID_BASE=$(KOF_COLOUR_ID_BASE))
