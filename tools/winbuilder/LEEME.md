@@ -10,9 +10,9 @@ fuentes de MAME 0.264 y unas horas de capturas de MAME (`docs/BUILD.md`). Para
 eso están `build.sh` (Linux) y `build.bat` (Windows con WSL o Docker).
 
 - `payload.bin` = AES-256-GCM(deflate(ROM)), en trozos de 4 MiB.
-- La clave es el SHA-256 de una etiqueta y del contenido de los 18 ficheros
+- La clave es el SHA-256 de una etiqueta y del contenido de los 17 ficheros
   originales (`roms.go`, la tabla de `tools/verify_rom.py`): los 14 de
-  `turfmast.zip` (p1, s1, m1, v1-v4, c1-c2) y `sp-s2.sp1`, `sfix.sfix`,
+  `turfmast.zip` (p1, s1, m1, v1-v4, c1-c2) y `sp-s2.sp1`,
   `000-lo.lo` y `sm1.sm1` de `neogeo.zip`. Los SHA-1 publicados identifican
   los ficheros, pero no dan la clave.
 - Los ficheros se reconocen por contenido (CRC-32 y SHA-1), no por nombre.
