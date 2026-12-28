@@ -200,7 +200,7 @@ bool colour_prepare(const uint16_t *palram,const int16_t *remap,const uint8_t *u
             memcpy(n,t,(size_t)nids*3);t=n;
             band_y[++nbands]=y;
         }
-        put(t,ids[pw[i].e],pw[i].data,shadow);
+        if (ids[pw[i].e]>=0) put(t,ids[pw[i].e],pw[i].data,shadow);   /* (colour 0, never drawn, has no id: -1 wrote the band before's id 852) */
     }
     nbands++;band_y[nbands]=LSPC_SCREEN_H;
     for (int b=0;b<nbands;b++) data_cache_hit_writeback(tables+b*COLOUR_TABLE_BYTES,(unsigned)((nids*3+15)&~15));

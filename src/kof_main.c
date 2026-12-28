@@ -3184,7 +3184,8 @@ int main(void) {
     rdp_lspc_init(zoomy);
     BOOTSTAGE(0x09);
     mem_step("rdp_lspc");
-    colour_table_sets = 1;
+    colour_table_sets = 2;   /* (video_frame fills this picture's tables before it waits for the last one's colour pass: one set gave that
+                              * pass this picture's colours, seen when the RDP was late and the colours changed) */
     colour_init((const uint8_t (*)[32])lut);
     BOOTSTAGE(0x0A);
     mem_step("colour");
