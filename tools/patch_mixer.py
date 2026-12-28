@@ -52,4 +52,23 @@ sub('''		if (ch->ptr)
 		}
 ''')
 sub('bool kof_mixer_split;\n', 'bool kof_mixer_split; uint32_t kof_mixer_badpos;\n')
+# a read that appends in several goes (a waveform's last samples and the zeros after them, its end and its loop, a VADPCM read of more
+# than 94 frames): when the buffer fills at the second, samplebuffer_append moves what is kept to the front with the CPU, and that
+# includes the first's samples, which the RSP has not decompressed yet: a click of raw VADPCM. The room for
+# all of it is made before the first; an append after that moves nothing
+sub('''	waveform_t *wave = (waveform_t*)ctx;
+
+	if (!wave->loop_len) {
+''', '''	waveform_t *wave = (waveform_t*)ctx;
+
+	int room = ROUND_UP(wlen, 32) + 64;
+	if (wave->loop_len) room += 32 * (wlen / wave->loop_len + 1);
+	if (sbuf->widx + room > sbuf->size) {
+		int keep = sbuf->ridx;
+		while ((keep << SAMPLES_BPS_SHIFT(sbuf)) & 7) keep--;
+		if (keep > 0) samplebuffer_discard(sbuf, sbuf->wpos + keep);
+	}
+
+	if (!wave->loop_len) {
+''')
 open(sys.argv[2], 'w').write(s)
